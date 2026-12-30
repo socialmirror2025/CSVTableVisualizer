@@ -1,0 +1,351 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CSVTableVisualizer</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app">
+    <!-- Top Header -->
+    <header class="header">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="3 17 9 11 13 15 21 7" />
+            <polyline points="16 7 21 7 21 12" />
+          </svg>
+        </div>
+        <div class="brand-text">
+          <h1 class="brand-title">CSVTableVisualizer</h1>
+          <span class="brand-subtitle" id="activeCompLabel">After Effects Panel</span>
+        </div>
+      </div>
+      <button type="button" class="icon-btn" id="btnRefreshState" title="Sinkronkan status After Effects">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+          <path d="M3 3v5h5" />
+          <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+          <path d="M16 16h5v5" />
+        </svg>
+      </button>
+    </header>
+
+    <!-- Scrollable Main Content -->
+    <main class="content">
+      <!-- 1. Data Source (CSV) -->
+      <section class="card">
+        <div class="section-head">
+          <span class="section-label">Sumber Data</span>
+          <span class="badge" id="csvBadge">CSV · Maks 24 baris</span>
+        </div>
+
+        <!-- Empty Dropzone -->
+        <div class="dropzone" id="csvDropzone" role="button" tabindex="0" aria-label="Pilih atau tarik file CSV">
+          <div class="dropzone-icon">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z" />
+              <polyline points="14 2 14 8 20 8" />
+              <path d="M12 18v-6" />
+              <path d="m9 15 3-3 3 3" />
+            </svg>
+          </div>
+          <div class="dropzone-copy">
+            <span class="dropzone-title">Pilih atau tarik file CSV</span>
+            <span class="dropzone-hint">Mendukung pemisah koma (,) dan titik koma (;)</span>
+          </div>
+        </div>
+
+        <!-- Loaded File Summary + Sparkline -->
+        <div class="file-loaded hidden" id="csvLoaded">
+          <div class="file-loaded-top">
+            <div class="file-meta">
+              <span class="file-name" id="csvFileName">data.csv</span>
+              <span class="file-sub" id="csvFileMeta">0 baris · Rentang —</span>
+            </div>
+            <button type="button" class="text-btn" id="btnChangeCsv">Ganti</button>
+          </div>
+          <div class="sparkline-wrap" aria-hidden="true">
+            <svg id="sparklineSvg" viewBox="0 0 260 44" preserveAspectRatio="none">
+              <defs>
+                <linearGradient id="sparkGrad" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="var(--accent)" stop-opacity="0.28" />
+                  <stop offset="100%" stop-color="var(--accent)" stop-opacity="0" />
+                </linearGradient>
+              </defs>
+              <path id="sparkArea" fill="url(#sparkGrad)" d="" />
+              <path id="sparkLine" fill="none" stroke="var(--accent)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="" />
+            </svg>
+          </div>
+
+          <!-- Multi-column selector (auto-shown only if CSV has 3+ columns) -->
+          <div class="csv-col-row hidden" id="csvColRow">
+            <span class="csv-col-label">Kolom Nilai</span>
+            <div class="select-wrap compact">
+              <select id="csvColSelect" aria-label="Pilih kolom nilai CSV"></select>
+              <svg class="select-arrow" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="6 9 12 15 18 9" />
+              </svg>
+            </div>
+          </div>
+
+          <!-- Truncation notice (auto-shown if CSV has > 24 valid rows) -->
+          <div class="notice-pill hidden" id="csvTruncateNotice"></div>
+        </div>
+      </section>
+
+      <!-- 2. Mode Visualisasi -->
+      <section class="card">
+        <div class="section-head">
+          <span class="section-label">Mode Visualisasi</span>
+          <span class="badge subtle">Dapat ditumpuk</span>
+        </div>
+
+        <div class="mode-grid" role="radiogroup" aria-label="Mode Visualisasi">
+          <button type="button" class="mode-item active" data-mode="line" role="radio" aria-checked="true">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="3 17 8 12 13 15 21 6" />
+            </svg>
+            <span>Line Draw</span>
+          </button>
+
+          <button type="button" class="mode-item" data-mode="bar" role="radio" aria-checked="false">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="4" y="13" width="3.5" height="7" rx="1" />
+              <rect x="10.25" y="8" width="3.5" height="12" rx="1" />
+              <rect x="16.5" y="4" width="3.5" height="16" rx="1" />
+            </svg>
+            <span>Bar Chart</span>
+          </button>
+
+          <button type="button" class="mode-item" data-mode="dot" role="radio" aria-checked="false">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="5" cy="16" r="1.6" fill="currentColor" opacity="0.45" />
+              <circle cx="11.5" cy="12" r="1.8" fill="currentColor" opacity="0.7" />
+              <circle cx="18.5" cy="7" r="2.6" fill="currentColor" />
+            </svg>
+            <span>Dot Moving</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- 3. Komposisi & Skala -->
+      <section class="card">
+        <div class="section-head">
+          <span class="section-label">Komposisi &amp; Skala</span>
+        </div>
+
+        <div class="field-stack">
+          <label class="field">
+            <span class="field-label">Nama Komposisi</span>
+            <input type="text" id="compName" value="Visualisasi_Data" placeholder="Visualisasi_Data" autocomplete="off" />
+          </label>
+
+          <label class="field">
+            <span class="field-label">Judul Chart</span>
+            <input type="text" id="chartTitle" value="Estimasi Trafik Data Seluler Indonesia" placeholder="Masukkan judul grafik" autocomplete="off" />
+          </label>
+
+          <div class="range-header">
+            <span class="field-label">Rentang Sumbu Y</span>
+            <button type="button" class="text-btn subtle-btn" id="btnAutoRange" title="Kosongkan untuk kalkulasi otomatis">Reset Auto</button>
+          </div>
+          <div class="grid-2">
+            <label class="input-unit">
+              <span class="unit-prefix">Min</span>
+              <input type="text" id="minY" placeholder="Auto" inputmode="decimal" autocomplete="off" />
+            </label>
+            <label class="input-unit">
+              <span class="unit-prefix">Max</span>
+              <input type="text" id="maxY" placeholder="Auto" inputmode="decimal" autocomplete="off" />
+            </label>
+          </div>
+        </div>
+      </section>
+
+      <!-- 4. Timing & Canvas (Collapsible) -->
+      <section class="card collapsible" id="secTiming">
+        <button type="button" class="collapse-trigger" data-target="secTiming" aria-expanded="false">
+          <span class="section-label">Timing &amp; Canvas</span>
+          <span class="collapse-right">
+            <span class="summary-pill" id="timingSummary">4s · 6s · 24fps · 1920×1080</span>
+            <svg class="chevron" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="6 9 12 15 18 9" />
+            </svg>
+          </span>
+        </button>
+
+        <div class="collapse-body">
+          <div class="grid-3">
+            <label class="field">
+              <span class="field-label">Animasi</span>
+              <div class="input-unit">
+                <input type="number" id="durAnim" value="4" min="0.5" step="0.5" />
+                <span class="unit-suffix">s</span>
+              </div>
+            </label>
+            <label class="field">
+              <span class="field-label">Comp</span>
+              <div class="input-unit">
+                <input type="number" id="durComp" value="6" min="1" step="0.5" />
+                <span class="unit-suffix">s</span>
+              </div>
+            </label>
+            <label class="field">
+              <span class="field-label">FPS</span>
+              <div class="input-unit">
+                <input type="number" id="fps" value="24" min="1" max="120" step="1" />
+                <span class="unit-suffix">fps</span>
+              </div>
+            </label>
+          </div>
+
+          <div class="preset-row mt-8" role="group" aria-label="Preset Rasio Canvas">
+            <button type="button" class="preset-btn active" data-w="1920" data-h="1080">16:9</button>
+            <button type="button" class="preset-btn" data-w="1080" data-h="1920">9:16</button>
+            <button type="button" class="preset-btn" data-w="1080" data-h="1080">1:1</button>
+          </div>
+
+          <div class="grid-2 mt-8">
+            <label class="field">
+              <span class="field-label">Lebar</span>
+              <div class="input-unit">
+                <input type="number" id="compWidth" value="1920" min="100" step="10" />
+                <span class="unit-suffix">px</span>
+              </div>
+            </label>
+            <label class="field">
+              <span class="field-label">Tinggi</span>
+              <div class="input-unit">
+                <input type="number" id="compHeight" value="1080" min="100" step="10" />
+                <span class="unit-suffix">px</span>
+              </div>
+            </label>
+          </div>
+        </div>
+      </section>
+
+      <!-- 5. Label Value Indikator (Collapsible with live preview) -->
+      <section class="card collapsible" id="secIndicator">
+        <button type="button" class="collapse-trigger" data-target="secIndicator" aria-expanded="false">
+          <span class="section-label">Format Value Indikator</span>
+          <span class="collapse-right">
+            <span class="summary-pill mono" id="indicatorPreview">1.250,00</span>
+            <svg class="chevron" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="6 9 12 15 18 9" />
+            </svg>
+          </span>
+        </button>
+
+        <div class="collapse-body">
+          <div class="grid-2">
+            <label class="field">
+              <span class="field-label">Sebelum (Prefix)</span>
+              <input type="text" id="valPrefix" value="" placeholder="cth. Rp " autocomplete="off" />
+            </label>
+            <label class="field">
+              <span class="field-label">Sesudah (Suffix)</span>
+              <input type="text" id="valSuffix" value="" placeholder="cth. GB" autocomplete="off" />
+            </label>
+          </div>
+
+          <div class="field mt-8">
+            <span class="field-label">Digit Desimal</span>
+            <div class="segmented" id="decimalGroup" role="radiogroup" aria-label="Digit Desimal">
+              <button type="button" class="seg-btn" data-dec="0">0</button>
+              <button type="button" class="seg-btn" data-dec="1">1</button>
+              <button type="button" class="seg-btn active" data-dec="2">2</button>
+              <button type="button" class="seg-btn" data-dec="3">3</button>
+              <button type="button" class="seg-btn" data-dec="4">4</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 6. Action Buttons -->
+      <section class="actions">
+        <button type="button" class="btn-primary" id="btnGenerate">
+          <svg class="btn-icon" width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+            <polygon points="6 4 20 12 6 20 6 4" />
+          </svg>
+          <span class="btn-label">Generate / Add Mode</span>
+          <span class="spinner hidden" aria-hidden="true"></span>
+        </button>
+
+        <div class="grid-2">
+          <button type="button" class="btn-secondary" id="btnValueIndikator" disabled>
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 2H2v10l9.29 9.29c.94.94 2.48.94 3.42 0l6.58-6.58c.94-.94.94-2.48 0-3.42L12 2Z" />
+              <path d="M7 7h.01" />
+            </svg>
+            <span>Value Indikator</span>
+          </button>
+
+          <button type="button" class="btn-secondary" id="btnTrackCenter">
+            <span class="track-dot" aria-hidden="true"></span>
+            <svg class="track-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M3 12h4m10 0h4M12 3v4m0 10v4" />
+            </svg>
+            <span id="trackBtnLabel">Tracking</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- 7. Manajemen Komposisi -->
+      <section class="card">
+        <div class="section-head">
+          <span class="section-label">Manajemen Komposisi</span>
+          <span class="badge subtle" id="compCountBadge">0 comp</span>
+        </div>
+
+        <div class="comp-row" id="compNormalBar">
+          <div class="select-wrap">
+            <select id="compSelect" aria-label="Pilih komposisi">
+              <option value="">Belum ada komposisi</option>
+            </select>
+            <svg class="select-arrow" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="6 9 12 15 18 9" />
+            </svg>
+          </div>
+          <button type="button" class="icon-btn" id="btnOpenComp" title="Buka komposisi di viewer" disabled>
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+              <polyline points="15 3 21 3 21 9" />
+              <line x1="10" y1="14" x2="21" y2="3" />
+            </svg>
+          </button>
+          <button type="button" class="icon-btn danger" id="btnDeleteComp" title="Hapus komposisi" disabled>
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="3 6 5 6 21 6" />
+              <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+              <path d="M10 11v6" />
+              <path d="M14 11v6" />
+              <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
+            </svg>
+          </button>
+        </div>
+
+        <!-- Inline minimalist delete confirmation -->
+        <div class="confirm-bar hidden" id="compConfirmBar">
+          <span class="confirm-text" id="confirmText">Hapus komposisi?</span>
+          <div class="confirm-actions">
+            <button type="button" class="confirm-btn cancel" id="btnCancelDelete">Batal</button>
+            <button type="button" class="confirm-btn danger" id="btnConfirmDelete">Hapus</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- Minimalist Status Bar -->
+    <footer class="statusbar" id="statusBar" data-state="idle">
+      <span class="status-dot" aria-hidden="true"></span>
+      <span class="status-text" id="statusText">Siap.</span>
+    </footer>
+  </div>
+
+  <script src="./lib/CSInterface.js"></script>
+  <script src="./main.js"></script>
+</body>
+</html>

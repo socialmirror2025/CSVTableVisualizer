@@ -1,0 +1,1585 @@
+// ============================================================
+// CSVTableVisualizer — After Effects CEP Host Engine (ExtendScript ES3)
+// Precision Edition: Sub-pixel X-mapped sync, real BG ShapeLayer,
+// multi-column CSV support, adaptive Y-axis precision & dynamic rebuild.
+// ============================================================
+
+$.global.CSVTableVisualizer = (function () {
+  var ROOT_FOLDER_NAME = "CSV Visualizer";
+  var MAX_ROWS = 24;
+
+  // ── ES3 STRING & JSON UTILITIES ──
+  function trimStr(str) {
+    if (str === null || str === undefined) return "";
+    return String(str).replace(/^\s+|\s+$/g, "");
+  }
+
+  function escapeJSONString(str) {
+    var s = String(str);
+    var out = "";
+    for (var i = 0; i < s.length; i++) {
+      var ch = s.charAt(i);
+      var code = s.charCodeAt(i);
+      if (ch === '"') out += '\\"';
+      else if (ch === "\\") out += "\\\\";
+      else if (ch === "\b") out += "\\b";
+      else if (ch === "\f") out += "\\f";
+      else if (ch === "\n") out += "\\n";
+      else if (ch === "\r") out += "\\r";
+      else if (ch === "\t") out += "\\t";
+      else if (code < 32) {
+        var hexCode = code.toString(16);
+        while (hexCode.length < 4) hexCode = "0" + hexCode;
+        out += "\\u" + hexCode;
+      } else {
+        out += ch;
+      }
+    }
+    return '"' + out + '"';
+  }
+
+  function stringifyJSON(val) {
+    if (val === null || val === undefined) return "null";
+    var t = typeof val;
+    if (t === "boolean") return val ? "true" : "false";
+    if (t === "number") return (isNaN(val) || !isFinite(val)) ? "null" : String(val);
+    if (t === "string") return escapeJSONString(val);
+    if (val instanceof Array) {
+      var arrParts = [];
+      for (var i = 0; i < val.length; i++) {
+        arrParts.push(stringifyJSON(val[i]));
+      }
+      return "[" + arrParts.join(",") + "]";
+    }
+    if (t === "object") {
+      var objParts = [];
+      for (var k in val) {
+        if (val.hasOwnProperty(k) && typeof val[k] !== "function" && val[k] !== undefined) {
+          objParts.push(escapeJSONString(k) + ":" + stringifyJSON(val[k]));
+        }
+      }
+      return "{" + objParts.join(",") + "}";
+    }
+    return "null";
+  }
+
+  function parseJSON(text) {
+    var src = String(text);
+    var idx = 0;
+    var len = src.length;
+
+    function skipWS() {
+      while (idx < len) {
+        var c = src.charAt(idx);
+        if (c === " " || c === "\t" || c === "\n" || c === "\r") idx++;
+        else break;
+      }
+    }
+
+    function parseValue() {
+      skipWS();
+      if (idx >= len) throw new Error("Unexpected end of JSON");
+      var c = src.charAt(idx);
+      if (c === "{") return parseObject();
+      if (c === "[") return parseArray();
+      if (c === '"') return parseString();
+      if (c === "t") { idx += 4; return true; }
+      if (c === "f") { idx += 5; return false; }
+      if (c === "n") { idx += 4; return null; }
+      return parseNumber();
+    }
+
+    function parseObject() {
+      var obj = {};
+      idx++;
+      skipWS();
+      if (src.charAt(idx) === "}") { idx++; return obj; }
+      while (idx < len) {
+        skipWS();
+        var key = parseString();
+        skipWS();
+        if (src.charAt(idx) !== ":") throw new Error("Expected ':' in JSON");
+        idx++;
+        obj[key] = parseValue();
+        skipWS();
+        var ch = src.charAt(idx);
+        if (ch === "}") { idx++; return obj; }
+        if (ch === ",") { idx++; continue; }
+        throw new Error("Expected ',' or '}' in JSON");
+      }
+      throw new Error("Unterminated JSON object");
+    }
+
+    function parseArray() {
+      var arr = [];
+      idx++;
+      skipWS();
+      if (src.charAt(idx) === "]") { idx++; return arr; }
+      while (idx < len) {
+        arr.push(parseValue());
+        skipWS();
+        var ch = src.charAt(idx);
+        if (ch === "]") { idx++; return arr; }
+        if (ch === ",") { idx++; continue; }
+        throw new Error("Expected ',' or ']' in JSON");
+      }
+      throw new Error("Unterminated JSON array");
+    }
+
+    function parseString() {
+      idx++;
+      var out = "";
+      while (idx < len) {
+        var ch = src.charAt(idx++);
+        if (ch === '"') return out;
+        if (ch === "\\") {
+          var esc = src.charAt(idx++);
+          if (esc === '"') out += '"';
+          else if (esc === "\\") out += "\\";
+          else if (esc === "/") out += "/";
+          else if (esc === "b") out += "\b";
+          else if (esc === "f") out += "\f";
+          else if (esc === "n") out += "\n";
+          else if (esc === "r") out += "\r";
+          else if (esc === "t") out += "\t";
+          else if (esc === "u") {
+            var hexDigits = src.substr(idx, 4);
+            idx += 4;
+            out += String.fromCharCode(parseInt(hexDigits, 16));
+          } else {
+            out += esc;
+          }
+        } else {
+          out += ch;
+        }
+      }
+      throw new Error("Unterminated JSON string");
+    }
+
+    function parseNumber() {
+      var start = idx;
+      while (idx < len) {
+        var c = src.charAt(idx);
+        if ("0123456789+-eE.".indexOf(c) !== -1) idx++;
+        else break;
+      }
+      var num = parseFloat(src.slice(start, idx));
+      if (isNaN(num)) throw new Error("Invalid number in JSON");
+      return num;
+    }
+
+    return parseValue();
+  }
+
+  function decodePayload(encoded) {
+    if (!encoded) return {};
+    return parseJSON(decodeURIComponent(encoded));
+  }
+
+  // ── SINGLE SOURCE OF TRUTH: CHART LAYOUT METRICS ──
+  function getLayoutMetrics(comp) {
+    var w = comp.width;
+    var h = comp.height;
+    var padX = Math.min(120, Math.max(64, Math.round(w * 0.11)));
+    var padY = Math.min(120, Math.max(72, Math.round(h * 0.11)));
+    var chartMarginX = Math.min(40, Math.max(16, Math.round((w - padX * 2) * 0.04)));
+    var gridW = w - padX * 2;
+    var chartW = Math.max(20, gridW - chartMarginX * 2);
+    var chartH = Math.max(20, h - padY * 2);
+    var anchorX = w / 2;
+    var anchorY = h / 2;
+    var xStartAbs = padX + chartMarginX;
+    var xEndAbs = xStartAbs + chartW;
+
+    return {
+      w: w,
+      h: h,
+      padX: padX,
+      padY: padY,
+      chartMarginX: chartMarginX,
+      gridW: gridW,
+      chartW: chartW,
+      chartH: chartH,
+      anchorX: anchorX,
+      anchorY: anchorY,
+      xStartAbs: xStartAbs,
+      xEndAbs: xEndAbs,
+      xStartLocal: xStartAbs - anchorX,
+      xEndLocal: xEndAbs - anchorX,
+      yBaseAbs: h - padY,
+      yLabelX: Math.max(40, padX - 24)
+    };
+  }
+
+  // ── UTILITAS FOLDER ──
+  function getOrCreateFolder(folderName, parentFolder) {
+    if (!parentFolder) parentFolder = app.project.rootFolder;
+    for (var i = 1; i <= parentFolder.numItems; i++) {
+      if (parentFolder.item(i) instanceof FolderItem && parentFolder.item(i).name === folderName) {
+        return parentFolder.item(i);
+      }
+    }
+    return parentFolder.items.addFolder(folderName);
+  }
+
+  // ── UTILITAS CSV PARSER (MULTI-COLUMN AWARE) ──
+  function splitCSVLine(line, delimiter) {
+    var cols = [];
+    var current = "";
+    var inQuotes = false;
+    for (var c = 0; c < line.length; c++) {
+      var charStr = line.charAt(c);
+      if (charStr === '"') {
+        if (inQuotes && c + 1 < line.length && line.charAt(c + 1) === '"') {
+          current += '"';
+          c++;
+        } else {
+          inQuotes = !inQuotes;
+        }
+      } else if (charStr === delimiter && !inQuotes) {
+        cols.push(current);
+        current = "";
+      } else {
+        current += charStr;
+      }
+    }
+    cols.push(current);
+    return cols;
+  }
+
+  function parseNumericString(raw) {
+    if (raw === null || raw === undefined) return NaN;
+    var rawNilai = trimStr(raw).replace(/[^0-9.,\-+]/g, "");
+    if (!rawNilai) return NaN;
+
+    var lastDot = rawNilai.lastIndexOf(".");
+    var lastComma = rawNilai.lastIndexOf(",");
+
+    if (lastComma !== -1 && lastDot !== -1) {
+      if (lastComma > lastDot) {
+        rawNilai = rawNilai.replace(/\./g, "").replace(/,/g, ".");
+      } else {
+        rawNilai = rawNilai.replace(/,/g, "");
+      }
+    } else if (lastComma !== -1) {
+      if (rawNilai.indexOf(",") !== lastComma) {
+        rawNilai = rawNilai.replace(/,/g, "");
+      } else {
+        var cParts = rawNilai.split(",");
+        if (cParts[cParts.length - 1].length === 3 && cParts[0].replace(/[^0-9]/g, "").length >= 1) {
+          // Ambiguous US thousand separator vs 3-decimal comma:
+          // Keep comma-as-decimal unless integer part has no leading zero and <= 3 digits?
+          // Preserve v30 behavior: single comma -> decimal unless clearly grouped (e.g. 15,780)
+          // Wait: in Indonesia single comma is decimal (12,500 or 12,5). Keep consistent with v30:
+          rawNilai = rawNilai.replace(/,/g, ".");
+        } else {
+          rawNilai = rawNilai.replace(/,/g, ".");
+        }
+      }
+    } else if (lastDot !== -1) {
+      if (rawNilai.indexOf(".") !== lastDot) {
+        rawNilai = rawNilai.replace(/\./g, "");
+      } else {
+        var dParts = rawNilai.split(".");
+        if (dParts[dParts.length - 1].length === 3 && dParts[0].replace(/[^0-9]/g, "") !== "0") {
+          rawNilai = rawNilai.replace(/\./g, "");
+        }
+      }
+    }
+
+    return parseFloat(rawNilai);
+  }
+
+  function parseCSV(text, requestedColIdx) {
+    if (!text) {
+      return { data: [], headers: [], valueColIndex: 1, totalRows: 0, truncated: false };
+    }
+
+    text = String(text).replace(/^\uFEFF/, "");
+    var lines = text.split(/\r?\n/);
+
+    // Find first non-empty line as header
+    var headerIdx = -1;
+    for (var h = 0; h < lines.length; h++) {
+      if (trimStr(lines[h])) {
+        headerIdx = h;
+        break;
+      }
+    }
+    if (headerIdx === -1) {
+      return { data: [], headers: [], valueColIndex: 1, totalRows: 0, truncated: false };
+    }
+
+    var headerLine = trimStr(lines[headerIdx]);
+    var delimiter = headerLine.indexOf(";") !== -1 ? ";" : ",";
+    var rawHeaders = splitCSVLine(headerLine, delimiter);
+    var headers = [];
+    for (var hi = 0; hi < rawHeaders.length; hi++) {
+      headers.push(trimStr(rawHeaders[hi]) || ("Kolom " + (hi + 1)));
+    }
+
+    var headerCount = headers.length;
+    var valCol = parseInt(requestedColIdx, 10);
+    if (isNaN(valCol) || valCol < 1) valCol = 1;
+    if (headerCount > 1 && valCol >= headerCount) valCol = 1;
+
+    var data = [];
+    var totalValid = 0;
+
+    for (var i = headerIdx + 1; i < lines.length; i++) {
+      var line = trimStr(lines[i]);
+      if (!line) continue;
+
+      var cols = splitCSVLine(line, delimiter);
+      if (cols.length < 2) continue;
+
+      var tanggal = trimStr(cols[0]);
+      var rawValStr = "";
+
+      // If header has <= 2 cols but data split into > 2 cols (unquoted comma in number), join them.
+      // Otherwise (real multi-column CSV like Date,Close,Open,High,Low), pick the chosen column only.
+      if (headerCount <= 2 && cols.length > 2) {
+        rawValStr = cols.slice(1).join(delimiter);
+      } else {
+        rawValStr = valCol < cols.length ? cols[valCol] : cols[1];
+      }
+
+      var nilai = parseNumericString(rawValStr);
+      if (!isNaN(nilai)) {
+        totalValid++;
+        if (data.length < MAX_ROWS) {
+          data.push({ tanggal: tanggal, nilai: nilai });
+        }
+      }
+    }
+
+    return {
+      data: data,
+      headers: headers,
+      valueColIndex: valCol,
+      totalRows: totalValid,
+      truncated: totalValid > MAX_ROWS
+    };
+  }
+
+  function readCSVText(csvPath, fallbackContent) {
+    if (csvPath) {
+      var csvFile = new File(csvPath);
+      if (csvFile.exists) {
+        csvFile.encoding = "UTF-8";
+        csvFile.open("r");
+        var content = csvFile.read();
+        csvFile.close();
+        return content;
+      }
+    }
+    if (fallbackContent && String(fallbackContent).length > 0) {
+      return String(fallbackContent);
+    }
+    return null;
+  }
+
+  function hex(r, g, b) {
+    return [r / 255, g / 255, b / 255, 1];
+  }
+
+  function getOrCreateComp(name, w, h, dur, fps) {
+    var proj = app.project;
+    for (var i = 1; i <= proj.numItems; i++) {
+      if (proj.item(i) instanceof CompItem && proj.item(i).name === name) {
+        var existing = proj.item(i);
+        existing.width = w;
+        existing.height = h;
+        existing.duration = dur;
+        existing.frameRate = fps;
+        return existing;
+      }
+    }
+    return proj.items.addComp(name, w, h, 1, dur, fps);
+  }
+
+  function findCompByName(name) {
+    var proj = app.project;
+    if (!proj) return null;
+    for (var i = 1; i <= proj.numItems; i++) {
+      if (proj.item(i) instanceof CompItem && proj.item(i).name === name) {
+        return proj.item(i);
+      }
+    }
+    return null;
+  }
+
+  function layerExists(comp, name) {
+    for (var i = 1; i <= comp.numLayers; i++) {
+      if (comp.layer(i).name === name) return true;
+    }
+    return false;
+  }
+
+  function removeLayersWithPrefix(comp, prefix) {
+    for (var i = comp.numLayers; i >= 1; i--) {
+      if (comp.layer(i).name.indexOf(prefix) === 0) {
+        comp.layer(i).remove();
+      }
+    }
+  }
+
+  // ── FUNGSI PENGURUTAN LAYER MUTLAK ──
+  function organizeLayers(comp) {
+    function movePrefixToTop(prefix) {
+      var arr = [];
+      for (var i = 1; i <= comp.numLayers; i++) {
+        if (comp.layer(i).name.indexOf(prefix) === 0) {
+          arr.push(comp.layer(i));
+        }
+      }
+      for (var j = arr.length - 1; j >= 0; j--) {
+        arr[j].moveToBeginning();
+      }
+    }
+
+    function moveLayerToTop(name) {
+      if (layerExists(comp, name)) {
+        comp.layer(name).moveToBeginning();
+      }
+    }
+
+    movePrefixToTop("Bar_");
+    moveLayerToTop("Line_Chart");
+    movePrefixToTop("Trail_");
+    moveLayerToTop("Dot_Cursor");
+    moveLayerToTop("Value_Indikator_BG");
+    moveLayerToTop("Value_Indikator");
+    moveLayerToTop("Chart_Title");
+    moveLayerToTop("Chart_Mover");
+    moveLayerToTop("Control");
+  }
+
+  // True rounding + negative number support + Indonesian thousand/decimal separators
+  function formatCurrency(num, numDecimals) {
+    var d = Math.max(0, Math.min(4, parseInt(numDecimals, 10) || 0));
+    var isNeg = num < 0;
+    var absNum = Math.abs(num);
+    var fixedStr = absNum.toFixed(d);
+    if (parseFloat(fixedStr) === 0) isNeg = false;
+
+    var parts = fixedStr.split(".");
+    var mainStr = parts[0];
+    var decStr = d > 0 && parts.length > 1 ? "," + parts[1] : "";
+
+    var reg = /(\d+)(\d{3})/;
+    while (reg.test(mainStr)) {
+      mainStr = mainStr.replace(reg, "$1.$2");
+    }
+    return (isNeg ? "-" : "") + mainStr + decStr;
+  }
+
+  function getYLabelDecimals(bounds) {
+    var step = bounds.range / Math.max(1, bounds.gridRows);
+    if (step >= 10) return 0;
+    if (step >= 1) {
+      return Math.abs(step - Math.round(step)) < 1e-6 ? 0 : 1;
+    }
+    if (step >= 0.1) {
+      return Math.abs(step * 10 - Math.round(step * 10)) < 1e-5 ? 1 : 2;
+    }
+    return 2;
+  }
+
+  // ── LOGIKA BOUNDS ──
+  function getChartBounds(data, manualMin, manualMax) {
+    var vals = [];
+    for (var i = 0; i < data.length; i++) vals.push(data[i].nilai);
+    var minV = Math.min.apply(null, vals);
+    var maxV = Math.max.apply(null, vals);
+
+    var isManualMin = !isNaN(manualMin);
+    var isManualMax = !isNaN(manualMax);
+
+    if (isManualMin && isManualMax) {
+      var finalRange = manualMax - manualMin;
+      if (finalRange <= 0) finalRange = 1;
+      return { min: manualMin, max: manualMax, range: finalRange, gridRows: 4 };
+    }
+
+    var gridRows = 4;
+    var rawRange = maxV - minV;
+    if (rawRange === 0) rawRange = Math.max(1, Math.abs(maxV) * 0.1);
+
+    var rawStep = rawRange / gridRows;
+    var mag = Math.pow(10, Math.floor(Math.log(rawStep + 1e-10) / Math.LN10));
+    var relStep = rawStep / mag;
+
+    var niceRel = (relStep <= 1) ? 1 : (relStep <= 2 ? 2 : (relStep <= 5 ? 5 : 10));
+    var niceStep = niceRel * mag;
+
+    if (mag >= 1) niceStep = Math.round(niceStep);
+
+    var autoMin = Math.floor(minV / niceStep) * niceStep;
+    var autoMax = autoMin + (gridRows * niceStep);
+
+    while (autoMax < maxV - 1e-9) {
+      gridRows++;
+      autoMax = autoMin + (gridRows * niceStep);
+    }
+
+    var finalMin = isManualMin ? manualMin : autoMin;
+    var finalMax = isManualMax ? manualMax : autoMax;
+    var finalRange2 = finalMax - finalMin;
+    if (finalRange2 <= 0) finalRange2 = 1;
+
+    return {
+      min: finalMin,
+      max: finalMax,
+      range: finalRange2,
+      gridRows: (isManualMin || isManualMax) ? 4 : gridRows
+    };
+  }
+
+  // ── LOGIKA LAYER CONTROL ──
+  function getOrCreateControlLayer(comp, defaultBarW) {
+    var ctrlLayer = null;
+    if (layerExists(comp, "Control")) {
+      ctrlLayer = comp.layer("Control");
+      ctrlLayer.label = 11;
+    } else {
+      ctrlLayer = comp.layers.addNull();
+      ctrlLayer.name = "Control";
+      ctrlLayer.label = 11;
+
+      var fxLineSize = ctrlLayer.property("Effects").addProperty("ADBE Slider Control");
+      fxLineSize.name = "Line chart size";
+      fxLineSize.property("Slider").setValue(3);
+
+      var fxDotCurSize = ctrlLayer.property("Effects").addProperty("ADBE Slider Control");
+      fxDotCurSize.name = "Dot cursor size";
+      fxDotCurSize.property("Slider").setValue(16);
+
+      var fxDotTrailSize = ctrlLayer.property("Effects").addProperty("ADBE Slider Control");
+      fxDotTrailSize.name = "Dot trail size";
+      fxDotTrailSize.property("Slider").setValue(6);
+
+      var fxBarSize = ctrlLayer.property("Effects").addProperty("ADBE Slider Control");
+      fxBarSize.name = "Bar size";
+      fxBarSize.property("Slider").setValue(defaultBarW);
+
+      var fxXLabelSize = ctrlLayer.property("Effects").addProperty("ADBE Slider Control");
+      fxXLabelSize.name = "X Label Size";
+      fxXLabelSize.property("Slider").setValue(100);
+
+      var fxYLabelSize = ctrlLayer.property("Effects").addProperty("ADBE Slider Control");
+      fxYLabelSize.name = "Y Label Size";
+      fxYLabelSize.property("Slider").setValue(100);
+
+      ctrlLayer.property("Effects").addProperty("ADBE Color Control").name = "Line color";
+      ctrlLayer.property("Effects").addProperty("ADBE Color Control").name = "Bar color";
+      ctrlLayer.property("Effects").addProperty("ADBE Color Control").name = "Dot color";
+      ctrlLayer.property("Effects").addProperty("ADBE Color Control").name = "Background color";
+
+      try {
+        ctrlLayer.effect("Line color")("Color").setValue(hex(64, 196, 255));
+        ctrlLayer.effect("Bar color")("Color").setValue(hex(100, 255, 100));
+        ctrlLayer.effect("Dot color")("Color").setValue(hex(255, 100, 100));
+        ctrlLayer.effect("Background color")("Color").setValue(hex(20, 20, 31));
+      } catch (e) {}
+    }
+    return ctrlLayer;
+  }
+
+  function buildYAxisLabelsAndGrid(comp, bounds) {
+    // Always rebuild so scale/data/resolution changes stay 100% synced
+    removeLayersWithPrefix(comp, "Grid_Line_");
+    removeLayersWithPrefix(comp, "YLabel_");
+
+    var m = getLayoutMetrics(comp);
+    var yDec = getYLabelDecimals(bounds);
+
+    for (var g = 0; g <= bounds.gridRows; g++) {
+      var ratio = g / bounds.gridRows;
+      var currentVal = bounds.min + (ratio * bounds.range);
+      var yAbs = m.yBaseAbs - (ratio * m.chartH);
+
+      var gridLayer = comp.layers.addShape();
+      gridLayer.name = "Grid_Line_" + g;
+      gridLayer.property("Transform").property("Position").setValue([m.anchorX, m.anchorY]);
+
+      var gc = gridLayer.property("Contents");
+      var gg = gc.addProperty("ADBE Vector Group");
+      gg.name = "Grid_Group";
+      var ggc = gg.property("Contents");
+
+      var gp = ggc.addProperty("ADBE Vector Shape - Group");
+      var gs = new Shape();
+      gs.vertices = [[m.padX - m.anchorX, yAbs - m.anchorY], [m.w - m.padX - m.anchorX, yAbs - m.anchorY]];
+      gs.inTangents = [[0, 0], [0, 0]];
+      gs.outTangents = [[0, 0], [0, 0]];
+      gs.closed = false;
+      gp.property("Path").setValue(gs);
+
+      var gstroke = ggc.addProperty("ADBE Vector Graphic - Stroke");
+      gstroke.property("Color").setValue([0.5, 0.5, 0.5, 1]);
+      gstroke.property("Stroke Width").setValue(1);
+      gstroke.property("Opacity").setValue(20);
+
+      if (comp.layer("Background") !== null) {
+        gridLayer.moveBefore(comp.layer("Background"));
+      } else {
+        gridLayer.moveToEnd();
+      }
+
+      var labelStr = formatCurrency(currentVal, yDec);
+      var txtLayer = comp.layers.addText(labelStr);
+      txtLayer.name = "YLabel_" + g + "_" + labelStr;
+
+      var tp = txtLayer.property("Source Text").value;
+      tp.resetCharStyle();
+      tp.fontSize = 16;
+      tp.fillColor = [0.6, 0.6, 0.6];
+      tp.justification = ParagraphJustification.RIGHT_JUSTIFY;
+      txtLayer.property("Source Text").setValue(tp);
+
+      var rect = txtLayer.sourceRectAtTime(0, false);
+      var newAnchor = [rect.left + rect.width, rect.top + rect.height / 2];
+      txtLayer.property("Transform").property("Anchor Point").setValue(newAnchor);
+
+      txtLayer.property("Transform").property("Position").setValue([m.yLabelX, yAbs]);
+      txtLayer.property("Transform").property("Scale").expression =
+        "var s = thisComp.layer('Control').effect('Y Label Size')('Slider');\n[s, s];";
+    }
+  }
+
+  function buildXAxisLabels(comp, data) {
+    // Always rebuild so new CSV labels/row count/resolution stay 100% synced
+    removeLayersWithPrefix(comp, "XLabel_");
+    removeLayersWithPrefix(comp, "Grid_VLine_");
+    removeLayersWithPrefix(comp, "XLabel_Group_Marker");
+
+    var marker = comp.layers.addSolid([0, 0, 0], "XLabel_Group_Marker", 1, 1, 1);
+    marker.enabled = false;
+
+    var m = getLayoutMetrics(comp);
+    var harusRotasi = data.length > 12 || (m.chartW / Math.max(1, data.length - 1)) < 70;
+
+    for (var i = 0; i < data.length; i++) {
+      var x = m.xStartAbs + (i / (data.length - 1)) * m.chartW;
+
+      var vGridLayer = comp.layers.addShape();
+      vGridLayer.name = "Grid_VLine_" + i;
+      vGridLayer.property("Transform").property("Position").setValue([m.anchorX, m.anchorY]);
+
+      var gc = vGridLayer.property("Contents");
+      var gg = gc.addProperty("ADBE Vector Group");
+      gg.name = "Grid_Group";
+      var ggc = gg.property("Contents");
+
+      var gp = ggc.addProperty("ADBE Vector Shape - Group");
+      var gs = new Shape();
+      gs.vertices = [[x - m.anchorX, m.yBaseAbs - m.anchorY], [x - m.anchorX, m.padY - m.anchorY]];
+      gs.inTangents = [[0, 0], [0, 0]];
+      gs.outTangents = [[0, 0], [0, 0]];
+      gs.closed = false;
+      gp.property("Path").setValue(gs);
+
+      var gstroke = ggc.addProperty("ADBE Vector Graphic - Stroke");
+      gstroke.property("Color").setValue([0.5, 0.5, 0.5, 1]);
+      gstroke.property("Stroke Width").setValue(1);
+      gstroke.property("Opacity").setValue(20);
+
+      if (comp.layer("Background") !== null) {
+        vGridLayer.moveBefore(comp.layer("Background"));
+      } else {
+        vGridLayer.moveToEnd();
+      }
+
+      var txtLayer = comp.layers.addText(data[i].tanggal);
+      txtLayer.name = "XLabel_" + i + "_" + data[i].tanggal;
+      var tp = txtLayer.property("Source Text").value;
+      tp.resetCharStyle();
+      tp.fontSize = 14;
+      tp.fillColor = [0.7, 0.7, 0.7];
+
+      if (harusRotasi) {
+        tp.justification = ParagraphJustification.RIGHT_JUSTIFY;
+        txtLayer.property("Source Text").setValue(tp);
+
+        var rect = txtLayer.sourceRectAtTime(0, false);
+        var newAnchor = [rect.left + rect.width, rect.top + rect.height / 2];
+        txtLayer.property("Transform").property("Anchor Point").setValue(newAnchor);
+        txtLayer.property("Transform").property("Rotation").setValue(-90);
+        txtLayer.property("Transform").property("Position").setValue([x, m.yBaseAbs + 26]);
+      } else {
+        tp.justification = ParagraphJustification.CENTER_JUSTIFY;
+        txtLayer.property("Source Text").setValue(tp);
+
+        var rect2 = txtLayer.sourceRectAtTime(0, false);
+        var newAnchor2 = [rect2.left + rect2.width / 2, rect2.top];
+        txtLayer.property("Transform").property("Anchor Point").setValue(newAnchor2);
+        txtLayer.property("Transform").property("Rotation").setValue(0);
+        txtLayer.property("Transform").property("Position").setValue([x, m.yBaseAbs + 26]);
+      }
+
+      txtLayer.property("Transform").property("Scale").expression =
+        "var s = thisComp.layer('Control').effect('X Label Size')('Slider');\n[s, s];";
+    }
+  }
+
+  function buildBaseline(comp) {
+    removeLayersWithPrefix(comp, "Baseline");
+    var m = getLayoutMetrics(comp);
+
+    var baseLayer = comp.layers.addShape();
+    baseLayer.name = "Baseline";
+    baseLayer.property("Transform").property("Position").setValue([m.anchorX, m.anchorY]);
+
+    var bc = baseLayer.property("Contents");
+    var bg = bc.addProperty("ADBE Vector Group");
+    bg.name = "Base";
+    var bgc = bg.property("Contents");
+    var bp = bgc.addProperty("ADBE Vector Shape - Group");
+    var bs = new Shape();
+    bs.vertices = [[m.padX - m.anchorX, m.yBaseAbs - m.anchorY], [m.w - m.padX - m.anchorX, m.yBaseAbs - m.anchorY]];
+    bs.inTangents = [[0, 0], [0, 0]];
+    bs.outTangents = [[0, 0], [0, 0]];
+    bs.closed = false;
+    bp.property("Path").setValue(bs);
+
+    var bstroke = bgc.addProperty("ADBE Vector Graphic - Stroke");
+    bstroke.property("Color").setValue([0.4, 0.4, 0.4, 1]);
+    bstroke.property("Stroke Width").setValue(1);
+
+    if (layerExists(comp, "Grid_Line_0")) {
+      baseLayer.moveBefore(comp.layer("Grid_Line_0"));
+    } else if (layerExists(comp, "Background")) {
+      baseLayer.moveBefore(comp.layer("Background"));
+    } else {
+      baseLayer.moveToEnd();
+    }
+  }
+
+  function buildLineChart(comp, data, duration, bounds) {
+    removeLayersWithPrefix(comp, "Line_Chart");
+
+    var m = getLayoutMetrics(comp);
+    var pts = [];
+    for (var i = 0; i < data.length; i++) {
+      var x = (m.xStartAbs + (i / (data.length - 1)) * m.chartW) - m.anchorX;
+      var y = (m.yBaseAbs - ((data[i].nilai - bounds.min) / bounds.range) * m.chartH) - m.anchorY;
+      pts.push([x, y]);
+    }
+
+    var shapeLayer = comp.layers.addShape();
+    shapeLayer.name = "Line_Chart";
+    shapeLayer.property("Transform").property("Position").setValue([m.anchorX, m.anchorY]);
+
+    var contents = shapeLayer.property("Contents");
+    var grp = contents.addProperty("ADBE Vector Group");
+    grp.name = "Line";
+    var grpContent = grp.property("Contents");
+
+    var pathProp = grpContent.addProperty("ADBE Vector Shape - Group");
+    var zeroTangents = [];
+    for (var t = 0; t < pts.length; t++) zeroTangents.push([0, 0]);
+
+    var shape = new Shape();
+    shape.vertices = pts;
+    shape.inTangents = zeroTangents;
+    shape.outTangents = zeroTangents;
+    shape.closed = false;
+    pathProp.property("Path").setValue(shape);
+
+    var stroke = grpContent.addProperty("ADBE Vector Graphic - Stroke");
+    stroke.property("Line Cap").setValue(2);
+    stroke.property("Stroke Width").expression =
+      "thisComp.layer('Control').effect('Line chart size')('Slider');";
+    stroke.property("Color").expression =
+      "thisComp.layer('Control').effect('Line color')('Color');";
+
+    var trim = grp.property("Contents").addProperty("ADBE Vector Filter - Trim");
+    trim.property("Start").setValue(0);
+    trim.property("End").setValue(0);
+    trim.property("End").setValueAtTime(0, 0);
+    trim.property("End").setValueAtTime(duration, 100);
+
+    for (var k = 1; k <= trim.property("End").numKeys; k++) {
+      trim.property("End").setTemporalEaseAtKey(
+        k,
+        [new KeyframeEase(0, 33)],
+        [new KeyframeEase(0, 33)]
+      );
+    }
+  }
+
+  function buildBarChart(comp, data, duration, bounds) {
+    removeLayersWithPrefix(comp, "Bar_");
+
+    var m = getLayoutMetrics(comp);
+    var slotW = m.chartW / (data.length - 1);
+    var barW = Math.max(2, slotW * 0.4);
+    var growDuration = Math.min(0.5, duration * 0.2);
+    var maxDelay = Math.max(0, duration - growDuration);
+
+    for (var i = 0; i < data.length; i++) {
+      try {
+        var ratio = (data[i].nilai - bounds.min) / bounds.range;
+        var clampedRatio = Math.max(0, Math.min(1, ratio));
+        var barH = Math.max(4, clampedRatio * m.chartH);
+
+        var xAbs = m.xStartAbs + (i / (data.length - 1)) * m.chartW;
+
+        var shapeLayer = comp.layers.addShape();
+        shapeLayer.name = "Bar_" + i + "_" + data[i].tanggal;
+
+        var contents = shapeLayer.property("Contents");
+        var grp = contents.addProperty("ADBE Vector Group");
+        grp.name = "Bar_Group";
+        var grpContent = grp.property("Contents");
+
+        var rectProp = grpContent.addProperty("ADBE Vector Shape - Rect");
+        rectProp.property("Size").setValue([barW, barH]);
+        rectProp.property("Position").setValue([0, -(barH / 2)]);
+        rectProp.property("Size").expression =
+          "var s = thisComp.layer('Control').effect('Bar size')('Slider');\n[s, value[1]];";
+
+        var fill = grpContent.addProperty("ADBE Vector Graphic - Fill");
+        fill.property("Color").expression =
+          "thisComp.layer('Control').effect('Bar color')('Color');";
+
+        var layerTransform = shapeLayer.property("Transform");
+        layerTransform.property("Anchor Point").setValue([0, 0]);
+        layerTransform.property("Position").setValue([xAbs, m.yBaseAbs]);
+
+        var scProp = layerTransform.property("Scale");
+        var delay = (i / Math.max(1, data.length - 1)) * maxDelay;
+        var growEnd = delay + growDuration;
+
+        scProp.setValueAtTime(delay, [100, 0]);
+        scProp.setValueAtTime(growEnd, [100, 100]);
+
+        if (scProp.numKeys > 0) {
+          for (var k = 1; k <= scProp.numKeys; k++) {
+            scProp.setTemporalEaseAtKey(
+              k,
+              [new KeyframeEase(0, 33)],
+              [new KeyframeEase(0, 33)]
+            );
+          }
+        }
+      } catch (e) {}
+    }
+  }
+
+  function buildDotChart(comp, data, duration, bounds) {
+    removeLayersWithPrefix(comp, "Dot_Cursor");
+    removeLayersWithPrefix(comp, "Trail_");
+
+    var m = getLayoutMetrics(comp);
+
+    // Precompute comp-space coordinates for standalone fallback when Line_Chart is absent
+    var absPts = [];
+    for (var p = 0; p < data.length; p++) {
+      var px = m.xStartAbs + (p / (data.length - 1)) * m.chartW;
+      var py = m.yBaseAbs - ((data[p].nilai - bounds.min) / bounds.range) * m.chartH;
+      absPts.push("[" + px.toFixed(2) + "," + py.toFixed(2) + "]");
+    }
+    var absPtsStr = "[" + absPts.join(",") + "]";
+
+    var dotLayer = comp.layers.addShape();
+    dotLayer.name = "Dot_Cursor";
+    var contents = dotLayer.property("Contents");
+    var grp = contents.addProperty("ADBE Vector Group");
+    grp.name = "Dot";
+    var grpContent = grp.property("Contents");
+
+    var ellipse = grpContent.addProperty("ADBE Vector Shape - Ellipse");
+    ellipse.property("Size").expression =
+      "var s = thisComp.layer('Control').effect('Dot cursor size')('Slider');\n[s, s];";
+
+    var fill = grpContent.addProperty("ADBE Vector Graphic - Fill");
+    fill.property("Color").expression =
+      "thisComp.layer('Control').effect('Dot color')('Color');";
+
+    var posProp = dotLayer.property("Transform").property("Position");
+    var exprCode =
+      "try {\n" +
+      "    var targetLayer = thisComp.layer('Line_Chart');\n" +
+      "    var trimEnd = targetLayer.content('Line').content('Trim Paths 1').end;\n" +
+      "    var pathProp = targetLayer.content('Line').content('Path 1').path;\n" +
+      "    var pt = pathProp.pointOnPath(trimEnd / 100);\n" +
+      "    targetLayer.toComp(pt);\n" +
+      "} catch(err) {\n" +
+      "    var pts = " + absPtsStr + ";\n" +
+      "    var dur = " + duration + ";\n" +
+      "    var tNorm = Math.min(1, Math.max(0, time / dur));\n" +
+      "    var prog = tNorm * tNorm * (3 - 2 * tNorm);\n" +
+      "    var idxF = prog * (pts.length - 1);\n" +
+      "    var i0 = Math.floor(idxF);\n" +
+      "    var i1 = Math.min(pts.length - 1, Math.ceil(idxF));\n" +
+      "    var f = idxF - i0;\n" +
+      "    [pts[i0][0] + (pts[i1][0] - pts[i0][0]) * f, pts[i0][1] + (pts[i1][1] - pts[i0][1]) * f];\n" +
+      "}";
+    posProp.expression = exprCode;
+
+    for (var i = 0; i < data.length; i++) {
+      var x = m.xStartAbs + (i / (data.length - 1)) * m.chartW;
+      var y = m.yBaseAbs - ((data[i].nilai - bounds.min) / bounds.range) * m.chartH;
+      var xLocal = x - m.anchorX;
+
+      var trailLayer = comp.layers.addShape();
+      trailLayer.name = "Trail_" + i;
+      var tc = trailLayer.property("Contents");
+      var tg = tc.addProperty("ADBE Vector Group");
+      tg.name = "Trail";
+      var tgc = tg.property("Contents");
+      var te = tgc.addProperty("ADBE Vector Shape - Ellipse");
+
+      te.property("Size").expression =
+        "var s = thisComp.layer('Control').effect('Dot trail size')('Slider');\n[s, s];";
+      var tf = tgc.addProperty("ADBE Vector Graphic - Fill");
+      tf.property("Color").expression =
+        "thisComp.layer('Control').effect('Dot color')('Color');";
+
+      trailLayer.property("Transform").property("Position").setValue([x, y]);
+      trailLayer.inPoint = 0;
+
+      // Sub-pixel accurate trigger: appears the exact frame Line_Chart tip reaches xLocal
+      var opacityProp = trailLayer.property("Transform").property("Opacity");
+      var opacityExpr =
+        "try {\n" +
+        "    var targetLayer = thisComp.layer('Line_Chart');\n" +
+        "    var trimEnd = targetLayer.content('Line').content('Trim Paths 1').end;\n" +
+        "    var pathProp = targetLayer.content('Line').content('Path 1').path;\n" +
+        "    var pt = pathProp.pointOnPath(trimEnd / 100);\n" +
+        "    (pt[0] >= " + (xLocal - 0.5).toFixed(3) + ") ? 50 : 0;\n" +
+        "} catch(err) {\n" +
+        "    var dur = " + duration + ";\n" +
+        "    var tNorm = Math.min(1, Math.max(0, time / dur));\n" +
+        "    var prog = tNorm * tNorm * (3 - 2 * tNorm);\n" +
+        "    (prog * " + Math.max(1, data.length - 1) + " >= " + i + ") ? 50 : 0;\n" +
+        "}";
+      opacityProp.expression = opacityExpr;
+    }
+  }
+
+  function buildValueIndikatorManual(comp, data, duration, prefix, suffix, numDecimals) {
+    removeLayersWithPrefix(comp, "Value_Indikator");
+
+    var m = getLayoutMetrics(comp);
+
+    var vals = [];
+    for (var i = 0; i < data.length; i++) vals.push(data[i].nilai);
+    var dataArrayString = "[" + vals.join(",") + "]";
+
+    var prefEsc = String(prefix || "").replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+    var suffEsc = String(suffix || "").replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+
+    var tagLayer = comp.layers.addText("Value");
+    tagLayer.name = "Value_Indikator";
+
+    var tagTextProp = tagLayer.property("Source Text");
+    var tagTextVal = tagTextProp.value;
+    tagTextVal.resetCharStyle();
+    tagTextVal.fontSize = 24;
+    tagTextVal.fillColor = [1, 1, 1];
+    tagTextVal.justification = ParagraphJustification.CENTER_JUSTIFY;
+    tagTextProp.setValue(tagTextVal);
+
+    // Sub-pixel accurate value mapping:
+    // Maps exact X coordinate of pointOnPath(trimEnd/100) to uniform data index,
+    // guaranteeing the displayed number matches the exact polyline height at every frame.
+    var d = Math.max(0, Math.min(4, parseInt(numDecimals, 10) || 0));
+    tagTextProp.expression =
+      "var progress = 0;\n" +
+      "try {\n" +
+      "    var targetLayer = thisComp.layer('Line_Chart');\n" +
+      "    var trimEnd = targetLayer.content('Line').content('Trim Paths 1').end;\n" +
+      "    var pathProp = targetLayer.content('Line').content('Path 1').path;\n" +
+      "    var pt = pathProp.pointOnPath(trimEnd / 100);\n" +
+      "    progress = (pt[0] - (" + m.xStartLocal.toFixed(3) + ")) / (" + m.chartW.toFixed(3) + ");\n" +
+      "    if (progress < 0) progress = 0;\n" +
+      "    if (progress > 1) progress = 1;\n" +
+      "} catch(err) {\n" +
+      "    var dur = " + duration + ";\n" +
+      "    var tNorm = Math.min(1, Math.max(0, time / dur));\n" +
+      "    progress = tNorm * tNorm * (3 - 2 * tNorm);\n" +
+      "}\n" +
+      "var csvData = " + dataArrayString + ";\n" +
+      "var dataIndex = progress * (csvData.length - 1);\n" +
+      "var idxLow = Math.floor(dataIndex);\n" +
+      "var idxHigh = Math.min(csvData.length - 1, Math.ceil(dataIndex));\n" +
+      "var t = dataIndex - idxLow;\n" +
+      "var currentVal = csvData[idxLow] + (csvData[idxHigh] - csvData[idxLow]) * t;\n" +
+      "if (isNaN(currentVal)) currentVal = csvData[idxLow];\n" +
+      "var isNeg = currentVal < 0;\n" +
+      "var fixedStr = Math.abs(currentVal).toFixed(" + d + ");\n" +
+      "if (parseFloat(fixedStr) === 0) isNeg = false;\n" +
+      "var parts = fixedStr.split('.');\n" +
+      "var mainStr = parts[0];\n" +
+      "var decStr = (" + d + " > 0 && parts.length > 1) ? (',' + parts[1]) : '';\n" +
+      "var reg = /(\\d+)(\\d{3})/;\n" +
+      "while (reg.test(mainStr)) { mainStr = mainStr.replace(reg, '$1.$2'); }\n" +
+      "'" + prefEsc + "' + (isNeg ? '-' : '') + mainStr + decStr + '" + suffEsc + "';";
+
+    tagLayer.property("Transform").property("Position").setValue([m.w / 2, (m.h / 2) - 150]);
+
+    // Real ShapeLayer background box parented to Value_Indikator so it renders properly & follows drags
+    var bgLayer = comp.layers.addShape();
+    bgLayer.name = "Value_Indikator_BG";
+    bgLayer.parent = tagLayer;
+    bgLayer.property("Transform").property("Position").setValue([0, 0]);
+
+    var bgContents = bgLayer.property("Contents");
+    var bgGroup = bgContents.addProperty("ADBE Vector Group");
+    bgGroup.name = "Background_Box";
+    var bgShapes = bgGroup.property("Contents");
+
+    var rectShape = bgShapes.addProperty("ADBE Vector Shape - Rect");
+    rectShape.property("Size").expression =
+      "var t = thisComp.layer('Value_Indikator');\n" +
+      "var s = t.sourceRectAtTime(time, false);\n" +
+      "[s.width + 32, s.height + 18];";
+    rectShape.property("Position").expression =
+      "var t = thisComp.layer('Value_Indikator');\n" +
+      "var s = t.sourceRectAtTime(time, false);\n" +
+      "[s.left + s.width / 2, s.top + s.height / 2];";
+
+    bgShapes.addProperty("ADBE Vector Filter - RC").property("Radius").setValue(8);
+
+    var rectFill = bgShapes.addProperty("ADBE Vector Graphic - Fill");
+    rectFill.property("Color").expression =
+      "var c = thisComp.layer('Control').effect('Line color')('Color');\n" +
+      "[c[0] * 0.15, c[1] * 0.15, c[2] * 0.15, 1];";
+    rectFill.property("Opacity").setValue(90);
+
+    var rectStroke = bgShapes.addProperty("ADBE Vector Graphic - Stroke");
+    rectStroke.property("Color").expression =
+      "thisComp.layer('Control').effect('Line color')('Color');";
+    rectStroke.property("Stroke Width").setValue(1);
+    rectStroke.property("Opacity").setValue(30);
+  }
+
+  function addChartTitle(comp, titleText) {
+    if (layerExists(comp, "Chart_Title")) {
+      var existingLayer = comp.layer("Chart_Title");
+      var tp = existingLayer.property("Source Text").value;
+      tp.text = titleText;
+      existingLayer.property("Source Text").setValue(tp);
+      existingLayer.property("Transform").property("Position").setValue([comp.width / 2, 50]);
+      return;
+    }
+    var titleLayer = comp.layers.addText(titleText);
+    titleLayer.name = "Chart_Title";
+    var tp2 = titleLayer.property("Source Text").value;
+    tp2.resetCharStyle();
+    tp2.fontSize = 32;
+    tp2.fillColor = [1, 1, 1];
+    tp2.justification = ParagraphJustification.CENTER_JUSTIFY;
+    titleLayer.property("Source Text").setValue(tp2);
+    titleLayer.property("Transform").property("Position").setValue([comp.width / 2, 50]);
+  }
+
+  function addBackground(comp) {
+    var bgLayer = null;
+    if (layerExists(comp, "Background")) {
+      bgLayer = comp.layer("Background");
+      try {
+        bgLayer.property("Contents").property("ADBE Vector Shape - Rect").property("Size").setValue([comp.width, comp.height]);
+        bgLayer.property("Transform").property("Position").setValue([comp.width / 2, comp.height / 2]);
+      } catch (e) {}
+    } else {
+      bgLayer = comp.layers.addShape();
+      bgLayer.name = "Background";
+
+      var contents = bgLayer.property("Contents");
+      var rect = contents.addProperty("ADBE Vector Shape - Rect");
+      rect.property("Size").setValue([comp.width, comp.height]);
+
+      var fill = contents.addProperty("ADBE Vector Graphic - Fill");
+      bgLayer.property("Transform").property("Position").setValue([comp.width / 2, comp.height / 2]);
+
+      fill.property("Color").expression =
+        "thisComp.layer('Control').effect('Background color')('Color');";
+    }
+    bgLayer.moveToEnd();
+  }
+
+  // ── FUNGSI INTI TRACKING & CENTERING ──
+  function disableTracking(comp) {
+    if (!layerExists(comp, "Chart_Mover")) return;
+    var mover = comp.layer("Chart_Mover");
+    var m = getLayoutMetrics(comp);
+
+    mover.property("Transform").property("Position").expression = "";
+    mover.property("Transform").property("Position").setValue([0, 0]);
+
+    for (var i = 1; i <= comp.numLayers; i++) {
+      var lyr = comp.layer(i);
+      if (lyr.parent === mover) lyr.parent = null;
+      if (lyr.name.indexOf("YLabel_") === 0) {
+        var currPos = lyr.property("Transform").property("Position").value;
+        lyr.property("Transform").property("Position").setValue([m.yLabelX, currPos[1]]);
+      }
+    }
+    mover.remove();
+  }
+
+  function enableTracking(comp) {
+    if (layerExists(comp, "Chart_Mover")) return;
+
+    var mover = comp.layers.addNull();
+    mover.name = "Chart_Mover";
+    mover.property("Transform").property("Position").setValue([0, 0]);
+
+    // PENTING: "Dot_Cursor" tidak diparent agar posisinya tetap absolut berdasar toComp(pt)
+    var targetPrefixes = [
+      "Line_Chart", "Baseline", "Bar_", "Trail_", "Grid_VLine_", "XLabel_"
+    ];
+
+    for (var i = 1; i <= comp.numLayers; i++) {
+      var lyr = comp.layer(i);
+      var lName = lyr.name;
+
+      var match = false;
+      for (var p = 0; p < targetPrefixes.length; p++) {
+        if (lName.indexOf(targetPrefixes[p]) === 0) {
+          match = true;
+          break;
+        }
+      }
+      if (match) lyr.parent = mover;
+
+      if (lName.indexOf("YLabel_") === 0) {
+        var currPos = lyr.property("Transform").property("Position").value;
+        var hudX = comp.width * 0.45;
+        lyr.property("Transform").property("Position").setValue([hudX, currPos[1]]);
+      }
+    }
+
+    var expr =
+      "try {\n" +
+      "    var line = thisComp.layer('Line_Chart');\n" +
+      "    var trimEnd = line.content('Line').content('Trim Paths 1').end;\n" +
+      "    var path = line.content('Line').content('Path 1').path;\n" +
+      "    var pt = path.pointOnPath(trimEnd / 100);\n" +
+      "    [value[0] - pt[0], value[1]];\n" +
+      "} catch(e) {\n" +
+      "    value;\n" +
+      "}";
+
+    mover.property("Transform").property("Position").expression = expr;
+    organizeLayers(comp);
+  }
+
+  // ── HELPER DAFTAR KOMPOSISI ──
+  function getVisualizerComps() {
+    var comps = [];
+    var proj = app.project;
+    if (!proj) return comps;
+
+    var mainFolder = null;
+    for (var i = 1; i <= proj.rootFolder.numItems; i++) {
+      if (
+        proj.rootFolder.item(i) instanceof FolderItem &&
+        proj.rootFolder.item(i).name === ROOT_FOLDER_NAME
+      ) {
+        mainFolder = proj.rootFolder.item(i);
+        break;
+      }
+    }
+
+    if (mainFolder) {
+      for (var j = 1; j <= mainFolder.numItems; j++) {
+        var item = mainFolder.item(j);
+        if (item instanceof FolderItem) {
+          for (var k = 1; k <= item.numItems; k++) {
+            if (item.item(k) instanceof CompItem) {
+              comps.push(item.item(k).name);
+            }
+          }
+        } else if (item instanceof CompItem) {
+          comps.push(item.name);
+        }
+      }
+    }
+    return comps;
+  }
+
+  function buildCSVSummary(filePath, fileName, rawText, valueColIndex) {
+    var parsed = parseCSV(rawText, valueColIndex);
+    var data = parsed.data;
+    var minV = null;
+    var maxV = null;
+    if (data.length > 0) {
+      var vals = [];
+      for (var i = 0; i < data.length; i++) vals.push(data[i].nilai);
+      minV = Math.min.apply(null, vals);
+      maxV = Math.max.apply(null, vals);
+    }
+    return {
+      ok: true,
+      path: filePath,
+      fileName: fileName,
+      headers: parsed.headers,
+      valueColIndex: parsed.valueColIndex,
+      rowCount: data.length,
+      totalRows: parsed.totalRows,
+      truncated: parsed.truncated,
+      min: minV,
+      max: maxV,
+      data: data
+    };
+  }
+
+  // ============================================================
+  // PUBLIC CEP API
+  // ============================================================
+  return {
+    browseCSV: function () {
+      try {
+        var f = File.openDialog("Pilih file CSV", "CSV:*.csv");
+        if (!f) {
+          return stringifyJSON({ ok: false, cancelled: true });
+        }
+        f.encoding = "UTF-8";
+        f.open("r");
+        var rawText = f.read();
+        f.close();
+        return stringifyJSON(buildCSVSummary(f.fsName, decodeURI(f.name), rawText, 1));
+      } catch (e) {
+        return stringifyJSON({ ok: false, message: "Gagal membaca CSV: " + e.message });
+      }
+    },
+
+    inspectCSV: function (encodedPayload) {
+      try {
+        var params = decodePayload(encodedPayload);
+        var f = new File(params.path);
+        if (!f.exists) {
+          return stringifyJSON({ ok: false, message: "File CSV tidak ditemukan." });
+        }
+        f.encoding = "UTF-8";
+        f.open("r");
+        var rawText = f.read();
+        f.close();
+        return stringifyJSON(
+          buildCSVSummary(f.fsName, decodeURI(f.name), rawText, params.valueColIndex)
+        );
+      } catch (e) {
+        return stringifyJSON({ ok: false, message: "Gagal memproses CSV: " + e.message });
+      }
+    },
+
+    getAppState: function () {
+      try {
+        var actC = app.project ? app.project.activeItem : null;
+        var isComp = actC && actC instanceof CompItem;
+        return stringifyJSON({
+          ok: true,
+          activeCompName: isComp ? actC.name : "",
+          trackingActive: isComp ? layerExists(actC, "Chart_Mover") : false,
+          hasLineChart: isComp ? layerExists(actC, "Line_Chart") : false,
+          comps: getVisualizerComps()
+        });
+      } catch (e) {
+        return stringifyJSON({ ok: false, message: e.message, comps: [] });
+      }
+    },
+
+    generate: function (encodedPayload) {
+      var undoStarted = false;
+      try {
+        if (!app.project) app.newProject();
+        var params = decodePayload(encodedPayload);
+
+        var rawText = readCSVText(params.csvPath, params.csvContent);
+        if (rawText === null) {
+          return stringifyJSON({ ok: false, message: "File CSV tidak ditemukan." });
+        }
+
+        var parsed = parseCSV(rawText, params.valueColIndex);
+        var data = parsed.data;
+        if (data.length < 2) {
+          return stringifyJSON({
+            ok: false,
+            message: "Data CSV terlalu sedikit (minimal 2 baris numerik valid)."
+          });
+        }
+
+        var compName = trimStr(params.compName) || "Visualisasi_Data";
+        var durAnim = parseFloat(params.durAnim);
+        if (isNaN(durAnim) || durAnim <= 0) durAnim = 4;
+        var durComp = parseFloat(params.durComp);
+        if (isNaN(durComp) || durComp <= 0) durComp = 6;
+        if (durComp < durAnim) durComp = durAnim;
+
+        var fps = parseFloat(params.fps);
+        if (isNaN(fps) || fps <= 0) fps = 24;
+        var cw = parseInt(params.width, 10);
+        if (isNaN(cw) || cw < 100) cw = 1920;
+        var ch = parseInt(params.height, 10);
+        if (isNaN(ch) || ch < 100) ch = 1080;
+
+        var mode = params.mode || "line";
+        var chartTitle = trimStr(params.chartTitle) || "Estimasi Trafik Data Seluler Indonesia";
+
+        var manualMin = (params.minY === "" || params.minY === null || params.minY === undefined)
+          ? NaN
+          : parseNumericString(params.minY);
+        var manualMax = (params.maxY === "" || params.maxY === null || params.maxY === undefined)
+          ? NaN
+          : parseNumericString(params.maxY);
+
+        var bounds = getChartBounds(data, manualMin, manualMax);
+
+        app.beginUndoGroup("CSVTableVisualizer: Generate " + mode);
+        undoStarted = true;
+
+        var comp = getOrCreateComp(compName, cw, ch, durComp, fps);
+        var mainFolder = getOrCreateFolder(ROOT_FOLDER_NAME, app.project.rootFolder);
+        var compFolder = getOrCreateFolder(compName, mainFolder);
+        comp.parentFolder = compFolder;
+
+        comp.openInViewer();
+
+        // Suspend tracking sementara sebelum layer ditimpa
+        var wasTracking = false;
+        if (layerExists(comp, "Chart_Mover")) {
+          wasTracking = true;
+          disableTracking(comp);
+        }
+
+        var m = getLayoutMetrics(comp);
+        var slotW = m.chartW / (data.length - 1);
+        var defaultBarW = Math.max(2, slotW * 0.4);
+
+        getOrCreateControlLayer(comp, defaultBarW);
+        addBackground(comp);
+        addChartTitle(comp, chartTitle);
+
+        buildXAxisLabels(comp, data);
+        buildYAxisLabelsAndGrid(comp, bounds);
+        buildBaseline(comp);
+
+        var msg = "";
+        if (mode === "line") {
+          buildLineChart(comp, data, durAnim, bounds);
+          msg = "Line Chart berhasil dibuat pada '" + compName + "'.";
+        } else if (mode === "bar") {
+          buildBarChart(comp, data, durAnim, bounds);
+          msg = "Bar Chart berhasil dibuat pada '" + compName + "'.";
+        } else {
+          buildDotChart(comp, data, durAnim, bounds);
+          msg = "Dot Chart berhasil ditambahkan ke '" + compName + "'.";
+        }
+
+        addBackground(comp);
+        organizeLayers(comp);
+
+        if (wasTracking) {
+          enableTracking(comp);
+        }
+
+        app.endUndoGroup();
+        undoStarted = false;
+
+        return stringifyJSON({
+          ok: true,
+          message: msg,
+          compName: comp.name,
+          durComp: durComp,
+          trackingActive: layerExists(comp, "Chart_Mover"),
+          hasLineChart: layerExists(comp, "Line_Chart"),
+          comps: getVisualizerComps()
+        });
+      } catch (e) {
+        if (undoStarted) {
+          try { app.endUndoGroup(); } catch (err2) {}
+        }
+        return stringifyJSON({ ok: false, message: "Error: " + e.message });
+      }
+    },
+
+    addValueIndikator: function (encodedPayload) {
+      var undoStarted = false;
+      try {
+        var params = decodePayload(encodedPayload);
+        var compName = trimStr(params.compName) || "Visualisasi_Data";
+        var comp = findCompByName(compName);
+
+        if (!comp) {
+          return stringifyJSON({
+            ok: false,
+            message: "Komposisi '" + compName + "' tidak ditemukan. Generate terlebih dahulu."
+          });
+        }
+
+        var rawText = readCSVText(params.csvPath, params.csvContent);
+        if (rawText === null) {
+          return stringifyJSON({ ok: false, message: "File CSV tidak ditemukan." });
+        }
+
+        var parsed = parseCSV(rawText, params.valueColIndex);
+        var data = parsed.data;
+        if (data.length < 2) {
+          return stringifyJSON({ ok: false, message: "Data CSV terlalu sedikit." });
+        }
+
+        var durAnim = parseFloat(params.durAnim);
+        if (isNaN(durAnim) || durAnim <= 0) durAnim = 4;
+
+        var prefix = params.prefix !== undefined ? String(params.prefix) : "";
+        var suffix = params.suffix !== undefined ? String(params.suffix) : "";
+        var numDecimals = parseInt(params.decimals, 10);
+        if (isNaN(numDecimals)) numDecimals = 0;
+        numDecimals = Math.max(0, Math.min(4, numDecimals));
+
+        app.beginUndoGroup("CSVTableVisualizer: Add Value Indikator");
+        undoStarted = true;
+
+        buildValueIndikatorManual(comp, data, durAnim, prefix, suffix, numDecimals);
+        organizeLayers(comp);
+
+        app.endUndoGroup();
+        undoStarted = false;
+
+        return stringifyJSON({
+          ok: true,
+          message: "Value Indikator + Background Box ditambahkan ke '" + comp.name + "'."
+        });
+      } catch (err) {
+        if (undoStarted) {
+          try { app.endUndoGroup(); } catch (err2) {}
+        }
+        return stringifyJSON({
+          ok: false,
+          message: "Gagal membuat Value Indikator: " + err.message
+        });
+      }
+    },
+
+    toggleTracking: function () {
+      var undoStarted = false;
+      try {
+        var comp = app.project ? app.project.activeItem : null;
+        if (!comp || !(comp instanceof CompItem)) {
+          return stringifyJSON({
+            ok: false,
+            message: "Silakan aktifkan Komposisi di Timeline terlebih dahulu."
+          });
+        }
+
+        app.beginUndoGroup("CSVTableVisualizer: Toggle Tracking");
+        undoStarted = true;
+
+        if (layerExists(comp, "Chart_Mover")) {
+          disableTracking(comp);
+          app.endUndoGroup();
+          undoStarted = false;
+          return stringifyJSON({
+            ok: true,
+            trackingActive: false,
+            message: "Tracking dimatikan. Grafik & Label Y kembali normal."
+          });
+        } else {
+          if (!layerExists(comp, "Line_Chart")) {
+            app.endUndoGroup();
+            undoStarted = false;
+            return stringifyJSON({
+              ok: false,
+              trackingActive: false,
+              message: "Tracking butuh layer 'Line_Chart'. Generate Mode Line Draw dahulu."
+            });
+          }
+          enableTracking(comp);
+          app.endUndoGroup();
+          undoStarted = false;
+          return stringifyJSON({
+            ok: true,
+            trackingActive: true,
+            message: "Tracking & Centering aktif! Label Y menjadi HUD di tengah."
+          });
+        }
+      } catch (e) {
+        if (undoStarted) {
+          try { app.endUndoGroup(); } catch (err2) {}
+        }
+        return stringifyJSON({ ok: false, message: "Error Tracking: " + e.message });
+      }
+    },
+
+    openComp: function (encodedPayload) {
+      try {
+        var params = decodePayload(encodedPayload);
+        var targetName = trimStr(params.compName);
+        var comp = findCompByName(targetName);
+        if (!comp) {
+          return stringifyJSON({ ok: false, message: "Komposisi tidak ditemukan." });
+        }
+        comp.openInViewer();
+        return stringifyJSON({
+          ok: true,
+          activeCompName: comp.name,
+          trackingActive: layerExists(comp, "Chart_Mover"),
+          hasLineChart: layerExists(comp, "Line_Chart"),
+          message: "Membuka komposisi '" + comp.name + "'."
+        });
+      } catch (e) {
+        return stringifyJSON({ ok: false, message: e.message });
+      }
+    },
+
+    deleteComp: function (encodedPayload) {
+      var undoStarted = false;
+      try {
+        var params = decodePayload(encodedPayload);
+        var targetName = trimStr(params.compName);
+        if (!targetName) {
+          return stringifyJSON({ ok: false, message: "Tidak ada komposisi yang dipilih." });
+        }
+
+        app.beginUndoGroup("CSVTableVisualizer: Hapus Comp");
+        undoStarted = true;
+
+        var proj = app.project;
+        var deleted = false;
+        for (var i = 1; i <= proj.numItems; i++) {
+          var item = proj.item(i);
+          if (item instanceof CompItem && item.name === targetName) {
+            var parentFolder = item.parentFolder;
+            item.remove();
+            deleted = true;
+            if (
+              parentFolder &&
+              parentFolder.name !== ROOT_FOLDER_NAME &&
+              parentFolder.numItems === 0
+            ) {
+              parentFolder.remove();
+            }
+            break;
+          }
+        }
+
+        app.endUndoGroup();
+        undoStarted = false;
+
+        var comps = getVisualizerComps();
+        if (deleted) {
+          return stringifyJSON({
+            ok: true,
+            message: "Komposisi '" + targetName + "' berhasil dihapus.",
+            comps: comps
+          });
+        }
+        return stringifyJSON({
+          ok: false,
+          message: "Gagal menemukan komposisi '" + targetName + "'.",
+          comps: comps
+        });
+      } catch (e) {
+        if (undoStarted) {
+          try { app.endUndoGroup(); } catch (err2) {}
+        }
+        return stringifyJSON({ ok: false, message: "Error menghapus: " + e.message });
+      }
+    }
+  };
+})();
