@@ -472,6 +472,7 @@ $.global.CSVTableVisualizer = (function () {
     }
 
     movePrefixToTop("Bar_");
+    moveLayerToTop("Tracking_HLine");
     moveLayerToTop("Line_Chart");
     movePrefixToTop("Trail_");
     moveLayerToTop("Dot_Cursor");
@@ -582,6 +583,16 @@ $.global.CSVTableVisualizer = (function () {
     return fx;
   }
 
+  function ensureTrackingHLineCheckbox(ctrlLayer) {
+    var fx = getEffectSafe(ctrlLayer, "Tracking H-Line");
+    if (!fx) {
+      fx = ctrlLayer.property("Effects").addProperty("ADBE Checkbox Control");
+      fx.name = "Tracking H-Line";
+      fx.property("Checkbox").setValue(0);
+    }
+    return fx;
+  }
+
   function readControlValues(comp) {
     if (!comp || !layerExists(comp, "Control")) return null;
     var ctrl = comp.layer("Control");
@@ -593,6 +604,16 @@ $.global.CSVTableVisualizer = (function () {
       try {
         var v = fx.property("Slider").value;
         return isNaN(v) ? fallback : Math.round(v * 100) / 100;
+      } catch (e) {
+        return fallback;
+      }
+    }
+
+    function readCheckbox(name, fallback) {
+      var fx = getEffectSafe(ctrl, name);
+      if (!fx) return fallback;
+      try {
+        return fx.property("Checkbox").value == 1;
       } catch (e) {
         return fallback;
       }
@@ -616,6 +637,7 @@ $.global.CSVTableVisualizer = (function () {
       xLabelSize: readSlider("X Label Size", 100),
       yLabelSize: readSlider("Y Label Size", 100),
       yLabelTrackX: readSlider("Y Label Track X", defaultTrackX),
+      trackingHLine: readCheckbox("Tracking H-Line", false),
       lineColor: readColor("Line color", "#40c4ff"),
       barColor: readColor("Bar color", "#64ff64"),
       dotColor: readColor("Dot color", "#ff6464"),
@@ -629,6 +651,7 @@ $.global.CSVTableVisualizer = (function () {
       ctrlLayer = comp.layer("Control");
       ctrlLayer.label = 11;
       ensureTrackXSlider(ctrlLayer, comp);
+      ensureTrackingHLineCheckbox(ctrlLayer);
     } else {
       ctrlLayer = comp.layers.addNull();
       ctrlLayer.name = "Control";
@@ -661,6 +684,10 @@ $.global.CSVTableVisualizer = (function () {
       var fxYTrackX = ctrlLayer.property("Effects").addProperty("ADBE Slider Control");
       fxYTrackX.name = "Y Label Track X";
       fxYTrackX.property("Slider").setValue(Math.round(comp.width * 0.45));
+
+      var fxHLine = ctrlLayer.property("Effects").addProperty("ADBE Checkbox Control");
+      fxHLine.name = "Tracking H-Line";
+      fxHLine.property("Checkbox").setValue(0);
 
       ctrlLayer.property("Effects").addProperty("ADBE Color Control").name = "Line color";
       ctrlLayer.property("Effects").addProperty("ADBE Color Control").name = "Bar color";
@@ -845,6 +872,69 @@ $.global.CSVTableVisualizer = (function () {
     } else {
       baseLayer.moveToEnd();
     }
+  }
+
+  function buildTrackingHLine(comp) {
+    removeLayersWithPrefix(comp, "Tracking_HLine");
+
+    var halfW = comp.width / 2;
+    var hLayer = comp.layers.addShape();
+    hLayer.name = "Tracking_HLine";
+
+    var hc = hLayer.property("Contents");
+    var hg = hc.addProperty("ADBE Vector Group");
+    hg.name = "HLine_Group";
+    var hgc = hg.property("Contents");
+
+    var hp = hgc.addProperty("ADBE Vector Shape - Group");
+    var hs = new Shape();
+    hs.vertices = [[-halfW, 0], [halfW, 0]];
+    hs.inTangents = [[0, 0], [0, 0]];
+    hs.outTangents = [[0, 0], [0, 0]];
+    hs.closed = false;
+    hp.property("Path").setValue(hs);
+
+    var hStroke = hgc.addProperty("ADBE Vector Graphic - Stroke");
+    hStroke.property("Stroke Width").setValue(1.5);
+    hStroke.property("Color").expression =
+      "thisComp.layer('Control').effect('Line color')('Color');";
+
+    try {
+      var dashes = hStroke.property("Dashes");
+      if (dashes) {
+        dashes.addProperty("ADBE Vector Stroke Dash 1").setValue(8);
+        dashes.addProperty("ADBE Vector Stroke Gap 1").setValue(6);
+      }
+    } catch (dashErr) {}
+
+    // Live Y position tracks the exact animated build tip of Line_Chart (or Dot_Cursor fallback)
+    var posProp = hLayer.property("Transform").property("Position");
+    posProp.setValue([halfW, comp.height / 2]);
+    posProp.expression =
+      "try {\n" +
+      "    var targetLayer = thisComp.layer('Line_Chart');\n" +
+      "    var trimEnd = targetLayer.content('Line').content('Trim Paths 1').end;\n" +
+      "    var pathProp = targetLayer.content('Line').content('Path 1').path;\n" +
+      "    var pt = pathProp.pointOnPath(trimEnd / 100);\n" +
+      "    var compPt = targetLayer.toComp(pt);\n" +
+      "    [thisComp.width / 2, compPt[1]];\n" +
+      "} catch(err) {\n" +
+      "    try {\n" +
+      "        var dotPos = thisComp.layer('Dot_Cursor').transform.position;\n" +
+      "        [thisComp.width / 2, dotPos[1]];\n" +
+      "    } catch(e2) {\n" +
+      "        [thisComp.width / 2, thisComp.height / 2];\n" +
+      "    }\n" +
+      "}";
+
+    // Controlled by Control -> Tracking H-Line checkbox (55% opacity when ON, 0% when OFF)
+    hLayer.property("Transform").property("Opacity").expression =
+      "try {\n" +
+      "    var on = thisComp.layer('Control').effect('Tracking H-Line')('Checkbox');\n" +
+      "    (on == 1) ? 55 : 0;\n" +
+      "} catch(e) {\n" +
+      "    0;\n" +
+      "}";
   }
 
   function buildLineChart(comp, data, duration, bounds) {
@@ -1489,6 +1579,50 @@ $.global.CSVTableVisualizer = (function () {
       }
     },
 
+    setTrackingHLine: function (encodedPayload) {
+      var undoStarted = false;
+      try {
+        var params = decodePayload(encodedPayload);
+        var actC = app.project ? app.project.activeItem : null;
+        if (!actC || !(actC instanceof CompItem) || !layerExists(actC, "Control")) {
+          return stringifyJSON({
+            ok: false,
+            message: "Komposisi aktif bukan hasil generate plugin (layer Control tidak ditemukan)."
+          });
+        }
+
+        var enabled = !!params.enabled;
+        app.beginUndoGroup("CSVTableVisualizer: Toggle Garis Horizontal Pelacak");
+        undoStarted = true;
+
+        var ctrl = actC.layer("Control");
+        var fx = ensureTrackingHLineCheckbox(ctrl);
+        fx.property("Checkbox").setValue(enabled ? 1 : 0);
+
+        if (!layerExists(actC, "Tracking_HLine")) {
+          buildTrackingHLine(actC);
+          organizeLayers(actC);
+        }
+
+        app.endUndoGroup();
+        undoStarted = false;
+
+        return stringifyJSON({
+          ok: true,
+          trackingHLine: enabled,
+          controls: readControlValues(actC),
+          message: enabled
+            ? "Garis horizontal pelacak aktif mengikuti ujung animasi grafik."
+            : "Garis horizontal pelacak dimatikan."
+        });
+      } catch (e) {
+        if (undoStarted) {
+          try { app.endUndoGroup(); } catch (err2) {}
+        }
+        return stringifyJSON({ ok: false, message: "Gagal mengubah garis horizontal: " + e.message });
+      }
+    },
+
     undo: function () {
       try {
         var cmdId = 16;
@@ -1621,6 +1755,7 @@ $.global.CSVTableVisualizer = (function () {
         buildXAxisLabels(comp, data);
         buildYAxisLabelsAndGrid(comp, bounds);
         buildBaseline(comp);
+        buildTrackingHLine(comp);
 
         var msg = "";
         if (mode === "line") {

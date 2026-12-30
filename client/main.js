@@ -89,6 +89,7 @@
     trackingHudCard: document.getElementById("trackingHudCard"),
     trackingControlBody: document.getElementById("trackingControlBody"),
     trackXPresetBtns: document.querySelectorAll("#trackXPresets .preset-btn"),
+    chkTrackingHLine: document.getElementById("chkTrackingHLine"),
 
     statusBar: document.getElementById("statusBar"),
     statusText: document.getElementById("statusText"),
@@ -360,10 +361,11 @@
     if (rngTrackX) rngTrackX.max = String(Math.max(100, state.activeCompWidth));
     if (numTrackX) numTrackX.max = String(Math.max(100, state.activeCompWidth * 2));
 
-    // Sync sliders
+    // Sync sliders & record committed baseline
     SLIDER_MAP.forEach(function (item) {
       var val = controls[item.key];
       if (val === undefined || val === null) return;
+      lastCommittedValues[item.effect] = Number(val);
       var rng = document.getElementById(item.rng);
       var num = document.getElementById(item.num);
       if (rng) {
@@ -373,10 +375,11 @@
       if (num) num.value = String(val);
     });
 
-    // Sync colors
+    // Sync colors & record committed baseline
     COLOR_MAP.forEach(function (item) {
       var hexVal = controls[item.key];
       if (!hexVal) return;
+      lastCommittedValues[item.effect] = hexVal.toLowerCase();
       var inp = document.getElementById(item.input);
       var swatch = document.getElementById(item.swatch);
       var hexEl = document.getElementById(item.hex);
@@ -384,50 +387,37 @@
       if (swatch) swatch.style.backgroundColor = hexVal;
       if (hexEl) hexEl.textContent = hexVal.toUpperCase();
     });
+
+    // Sync Tracking H-Line checkbox
+    if (els.chkTrackingHLine) {
+      els.chkTrackingHLine.checked = !!controls.trackingHLine;
+    }
   }
 
-  // Throttled sender for smooth real-time dragging + atomic Undo commit in AE
-  var throttleTimers = {};
-  var pendingValues = {};
-  var dragStartValues = {};
+  // Commit control change to AE only on mouse release, Enter key, or blur/empty click
+  var lastCommittedValues = {};
 
-  function pushControlUpdate(effectName, type, value, immediate, recordUndo, prevValue) {
+  function commitControlValue(effectName, type, value) {
     if (!state.isPluginComp) return;
 
-    if (immediate) {
-      if (throttleTimers[effectName]) {
-        clearTimeout(throttleTimers[effectName]);
-        delete throttleTimers[effectName];
+    var normalized = type === "color" ? String(value).toLowerCase() : Number(value);
+    if (type !== "color" && isNaN(normalized)) return;
+    if (lastCommittedValues[effectName] === normalized) return;
+
+    lastCommittedValues[effectName] = normalized;
+    callHost("setControlValue", {
+      effectName: effectName,
+      type: type,
+      value: normalized,
+      recordUndo: true
+    }).then(function (res) {
+      if (!res.ok && res.message) {
+        setStatus(res.message, "error");
+      } else {
+        var displayVal = type === "color" ? String(normalized).toUpperCase() : String(normalized);
+        setStatus(effectName + " → " + displayVal, "idle");
       }
-      delete pendingValues[effectName];
-      var payload = {
-        effectName: effectName,
-        type: type,
-        value: value,
-        recordUndo: !!recordUndo
-      };
-      if (prevValue !== undefined) payload.prevValue = prevValue;
-      callHost("setControlValue", payload).then(function (res) {
-        if (!res.ok && res.message) setStatus(res.message, "error");
-      });
-      return;
-    }
-
-    pendingValues[effectName] = { type: type, value: value };
-    if (throttleTimers[effectName]) return;
-
-    throttleTimers[effectName] = setTimeout(function () {
-      var p = pendingValues[effectName];
-      delete throttleTimers[effectName];
-      delete pendingValues[effectName];
-      if (!p) return;
-      callHost("setControlValue", {
-        effectName: effectName,
-        type: p.type,
-        value: p.value,
-        recordUndo: false
-      });
-    }, 45);
+    });
   }
 
   // ── Sparkline & CSV Helpers ──
@@ -951,7 +941,7 @@
     setStatus(res.message || "Redo berhasil.", "idle");
   }
 
-  // ── Bind Live Control Sliders & Colors ──
+  // ── Bind Live Control Sliders & Colors (Commit on Release / Enter / Blur) ──
   function bindLiveControls() {
     SLIDER_MAP.forEach(function (item) {
       var rng = document.getElementById(item.rng);
@@ -960,38 +950,45 @@
 
       updateSliderVisualFill(rng);
 
+      // Slider: UI-only during drag (zero AE lag), commit once on mouse release / Enter / blur
       rng.addEventListener("pointerdown", function () {
         state.isAdjustingControl = true;
-        dragStartValues[item.effect] = parseFloat(rng.value);
-      });
-      rng.addEventListener("pointerup", function () {
-        state.isAdjustingControl = false;
       });
 
       rng.addEventListener("input", function () {
-        if (dragStartValues[item.effect] === undefined) {
-          dragStartValues[item.effect] = parseFloat(num.value);
-        }
         num.value = rng.value;
         updateSliderVisualFill(rng);
-        pushControlUpdate(item.effect, "slider", parseFloat(rng.value), false, false);
+      });
+
+      rng.addEventListener("pointerup", function () {
+        state.isAdjustingControl = false;
+        commitControlValue(item.effect, "slider", parseFloat(rng.value));
       });
 
       rng.addEventListener("change", function () {
         state.isAdjustingControl = false;
-        var prev = dragStartValues[item.effect];
-        delete dragStartValues[item.effect];
         num.value = rng.value;
         updateSliderVisualFill(rng);
-        pushControlUpdate(item.effect, "slider", parseFloat(rng.value), true, true, prev);
+        commitControlValue(item.effect, "slider", parseFloat(rng.value));
       });
 
+      rng.addEventListener("keydown", function (e) {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          state.isAdjustingControl = false;
+          commitControlValue(item.effect, "slider", parseFloat(rng.value));
+          rng.blur();
+        }
+      });
+
+      rng.addEventListener("blur", function () {
+        state.isAdjustingControl = false;
+        commitControlValue(item.effect, "slider", parseFloat(rng.value));
+      });
+
+      // Numeric input: UI-only while typing, commit on Enter or clicking empty area (blur)
       num.addEventListener("focus", function () {
         state.isAdjustingControl = true;
-        dragStartValues[item.effect] = parseFloat(num.value);
-      });
-      num.addEventListener("blur", function () {
-        state.isAdjustingControl = false;
       });
 
       num.addEventListener("input", function () {
@@ -999,20 +996,41 @@
         if (isNaN(val)) return;
         rng.value = String(val);
         updateSliderVisualFill(rng);
-        pushControlUpdate(item.effect, "slider", val, false, false);
+      });
+
+      num.addEventListener("keydown", function (e) {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          var val = parseFloat(num.value);
+          state.isAdjustingControl = false;
+          if (!isNaN(val)) {
+            rng.value = String(val);
+            updateSliderVisualFill(rng);
+            commitControlValue(item.effect, "slider", val);
+          }
+          num.blur();
+        }
+      });
+
+      num.addEventListener("blur", function () {
+        state.isAdjustingControl = false;
+        var val = parseFloat(num.value);
+        if (isNaN(val)) return;
+        rng.value = String(val);
+        updateSliderVisualFill(rng);
+        commitControlValue(item.effect, "slider", val);
       });
 
       num.addEventListener("change", function () {
         var val = parseFloat(num.value);
         if (isNaN(val)) return;
-        var prev = dragStartValues[item.effect];
-        delete dragStartValues[item.effect];
         rng.value = String(val);
         updateSliderVisualFill(rng);
-        pushControlUpdate(item.effect, "slider", val, true, true, prev);
+        commitControlValue(item.effect, "slider", val);
       });
     });
 
+    // Color pickers: swatch preview only while picking, commit once on change/close/blur
     COLOR_MAP.forEach(function (item) {
       var inp = document.getElementById(item.input);
       var swatch = document.getElementById(item.swatch);
@@ -1023,31 +1041,37 @@
 
       inp.addEventListener("focus", function () {
         state.isAdjustingControl = true;
-        dragStartValues[item.effect] = inp.value;
-      });
-      inp.addEventListener("click", function () {
-        if (dragStartValues[item.effect] === undefined) {
-          dragStartValues[item.effect] = inp.value;
-        }
-      });
-      inp.addEventListener("blur", function () {
-        state.isAdjustingControl = false;
       });
 
       inp.addEventListener("input", function () {
         if (swatch) swatch.style.backgroundColor = inp.value;
         if (hexEl) hexEl.textContent = inp.value.toUpperCase();
-        pushControlUpdate(item.effect, "color", inp.value, false, false);
       });
 
       inp.addEventListener("change", function () {
         state.isAdjustingControl = false;
-        var prev = dragStartValues[item.effect];
-        delete dragStartValues[item.effect];
         if (swatch) swatch.style.backgroundColor = inp.value;
         if (hexEl) hexEl.textContent = inp.value.toUpperCase();
-        pushControlUpdate(item.effect, "color", inp.value, true, true, prev);
+        commitControlValue(item.effect, "color", inp.value);
       });
+
+      inp.addEventListener("blur", function () {
+        state.isAdjustingControl = false;
+        commitControlValue(item.effect, "color", inp.value);
+      });
+    });
+
+    // Clicking any empty area inside the panel blurs active control input so it commits immediately
+    document.addEventListener("pointerdown", function (e) {
+      var active = document.activeElement;
+      if (!active || active === document.body) return;
+      var tag = active.tagName ? active.tagName.toLowerCase() : "";
+      if (tag !== "input" && tag !== "select" && tag !== "textarea") return;
+      if (e.target && (e.target === active || active.contains(e.target))) return;
+      var targetTag = e.target && e.target.tagName ? e.target.tagName.toLowerCase() : "";
+      if (targetTag !== "input" && targetTag !== "select" && targetTag !== "textarea" && targetTag !== "button" && targetTag !== "label") {
+        active.blur();
+      }
     });
 
     // Quick Track X alignment presets
@@ -1058,15 +1082,31 @@
         var targetX = Math.round(state.activeCompWidth * pct);
         var rng = document.getElementById("rngYTrackX");
         var num = document.getElementById("numYTrackX");
-        var prev = rng ? parseFloat(rng.value) : undefined;
         if (rng) {
           rng.value = String(targetX);
           updateSliderVisualFill(rng);
         }
         if (num) num.value = String(targetX);
-        pushControlUpdate("Y Label Track X", "slider", targetX, true, true, prev);
+        commitControlValue("Y Label Track X", "slider", targetX);
       });
     });
+
+    // Horizontal Tracking Guide Line toggle
+    if (els.chkTrackingHLine) {
+      els.chkTrackingHLine.addEventListener("change", function () {
+        if (!state.isPluginComp) return;
+        var enabled = !!els.chkTrackingHLine.checked;
+        callHost("setTrackingHLine", { enabled: enabled }).then(function (res) {
+          if (!res.ok) {
+            els.chkTrackingHLine.checked = !enabled;
+            setStatus(res.message || "Gagal mengubah garis horizontal.", "error");
+            return;
+          }
+          if (res.controls) applyControlValuesToUI(res.controls);
+          setStatus(res.message, "success");
+        });
+      });
+    }
   }
 
   // ── Event Bindings ──
