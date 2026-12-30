@@ -593,6 +593,45 @@ $.global.CSVTableVisualizer = (function () {
     return fx;
   }
 
+  function ensureTrackingHLineSize(ctrlLayer) {
+    var fx = getEffectSafe(ctrlLayer, "Tracking H-Line Size");
+    if (!fx) {
+      fx = ctrlLayer.property("Effects").addProperty("ADBE Slider Control");
+      fx.name = "Tracking H-Line Size";
+      fx.property("Slider").setValue(1.5);
+    }
+    return fx;
+  }
+
+  function ensureTrackingHLineColor(ctrlLayer) {
+    var fx = getEffectSafe(ctrlLayer, "Tracking H-Line Color");
+    if (!fx) {
+      fx = ctrlLayer.property("Effects").addProperty("ADBE Color Control");
+      fx.name = "Tracking H-Line Color";
+      try {
+        fx.property("Color").setValue(hex(64, 196, 255));
+      } catch (e) {}
+    }
+    return fx;
+  }
+
+  function ensureTrackingHLineDash(ctrlLayer) {
+    var fx = getEffectSafe(ctrlLayer, "Tracking H-Line Dash");
+    if (!fx) {
+      fx = ctrlLayer.property("Effects").addProperty("ADBE Checkbox Control");
+      fx.name = "Tracking H-Line Dash";
+      fx.property("Checkbox").setValue(1);
+    }
+    return fx;
+  }
+
+  function ensureAllTrackingHLineEffects(ctrlLayer) {
+    ensureTrackingHLineCheckbox(ctrlLayer);
+    ensureTrackingHLineSize(ctrlLayer);
+    ensureTrackingHLineColor(ctrlLayer);
+    ensureTrackingHLineDash(ctrlLayer);
+  }
+
   function readControlValues(comp) {
     if (!comp || !layerExists(comp, "Control")) return null;
     var ctrl = comp.layer("Control");
@@ -638,6 +677,9 @@ $.global.CSVTableVisualizer = (function () {
       yLabelSize: readSlider("Y Label Size", 100),
       yLabelTrackX: readSlider("Y Label Track X", defaultTrackX),
       trackingHLine: readCheckbox("Tracking H-Line", false),
+      trackingHLineSize: readSlider("Tracking H-Line Size", 1.5),
+      trackingHLineColor: readColor("Tracking H-Line Color", readColor("Line color", "#40c4ff")),
+      trackingHLineDash: readCheckbox("Tracking H-Line Dash", true),
       lineColor: readColor("Line color", "#40c4ff"),
       barColor: readColor("Bar color", "#64ff64"),
       dotColor: readColor("Dot color", "#ff6464"),
@@ -651,7 +693,7 @@ $.global.CSVTableVisualizer = (function () {
       ctrlLayer = comp.layer("Control");
       ctrlLayer.label = 11;
       ensureTrackXSlider(ctrlLayer, comp);
-      ensureTrackingHLineCheckbox(ctrlLayer);
+      ensureAllTrackingHLineEffects(ctrlLayer);
     } else {
       ctrlLayer = comp.layers.addNull();
       ctrlLayer.name = "Control";
@@ -689,16 +731,26 @@ $.global.CSVTableVisualizer = (function () {
       fxHLine.name = "Tracking H-Line";
       fxHLine.property("Checkbox").setValue(0);
 
+      var fxHLineSize = ctrlLayer.property("Effects").addProperty("ADBE Slider Control");
+      fxHLineSize.name = "Tracking H-Line Size";
+      fxHLineSize.property("Slider").setValue(1.5);
+
+      var fxHLineDash = ctrlLayer.property("Effects").addProperty("ADBE Checkbox Control");
+      fxHLineDash.name = "Tracking H-Line Dash";
+      fxHLineDash.property("Checkbox").setValue(1);
+
       ctrlLayer.property("Effects").addProperty("ADBE Color Control").name = "Line color";
       ctrlLayer.property("Effects").addProperty("ADBE Color Control").name = "Bar color";
       ctrlLayer.property("Effects").addProperty("ADBE Color Control").name = "Dot color";
       ctrlLayer.property("Effects").addProperty("ADBE Color Control").name = "Background color";
+      ctrlLayer.property("Effects").addProperty("ADBE Color Control").name = "Tracking H-Line Color";
 
       try {
         ctrlLayer.effect("Line color")("Color").setValue(hex(64, 196, 255));
         ctrlLayer.effect("Bar color")("Color").setValue(hex(100, 255, 100));
         ctrlLayer.effect("Dot color")("Color").setValue(hex(255, 100, 100));
         ctrlLayer.effect("Background color")("Color").setValue(hex(20, 20, 31));
+        ctrlLayer.effect("Tracking H-Line Color")("Color").setValue(hex(64, 196, 255));
       } catch (e) {}
     }
     return ctrlLayer;
@@ -896,14 +948,38 @@ $.global.CSVTableVisualizer = (function () {
 
     var hStroke = hgc.addProperty("ADBE Vector Graphic - Stroke");
     hStroke.property("Stroke Width").setValue(1.5);
+    hStroke.property("Stroke Width").expression =
+      "try {\n" +
+      "    thisComp.layer('Control').effect('Tracking H-Line Size')('Slider');\n" +
+      "} catch(e) {\n" +
+      "    1.5;\n" +
+      "}";
     hStroke.property("Color").expression =
-      "thisComp.layer('Control').effect('Line color')('Color');";
+      "try {\n" +
+      "    thisComp.layer('Control').effect('Tracking H-Line Color')('Color');\n" +
+      "} catch(e) {\n" +
+      "    thisComp.layer('Control').effect('Line color')('Color');\n" +
+      "}";
 
     try {
       var dashes = hStroke.property("Dashes");
       if (dashes) {
-        dashes.addProperty("ADBE Vector Stroke Dash 1").setValue(8);
-        dashes.addProperty("ADBE Vector Stroke Gap 1").setValue(6);
+        var dashProp = dashes.addProperty("ADBE Vector Stroke Dash 1");
+        var gapProp = dashes.addProperty("ADBE Vector Stroke Gap 1");
+        dashProp.setValue(8);
+        gapProp.setValue(6);
+        dashProp.expression =
+          "try {\n" +
+          "    (thisComp.layer('Control').effect('Tracking H-Line Dash')('Checkbox') == 1) ? 8 : Math.max(thisComp.width, 2000);\n" +
+          "} catch(e) {\n" +
+          "    8;\n" +
+          "}";
+        gapProp.expression =
+          "try {\n" +
+          "    (thisComp.layer('Control').effect('Tracking H-Line Dash')('Checkbox') == 1) ? 6 : 0;\n" +
+          "} catch(e) {\n" +
+          "    6;\n" +
+          "}";
       }
     } catch (dashErr) {}
 
@@ -935,6 +1011,24 @@ $.global.CSVTableVisualizer = (function () {
       "} catch(e) {\n" +
       "    0;\n" +
       "}";
+
+    // Collapse (twirl closed) the Tracking_HLine layer cleanly in AE Timeline:
+    // A freshly duplicated layer preserves all contents & expressions while starting 100% collapsed.
+    try {
+      if (typeof hLayer.duplicate === "function") {
+        var collapsedLayer = hLayer.duplicate();
+        hLayer.remove();
+        collapsedLayer.name = "Tracking_HLine";
+        collapsedLayer.selected = false;
+        hLayer = collapsedLayer;
+      } else {
+        hLayer.selected = false;
+      }
+    } catch (dupErr) {
+      try { hLayer.selected = false; } catch (selErr) {}
+    }
+
+    return hLayer;
   }
 
   function buildLineChart(comp, data, duration, bounds) {
@@ -1508,6 +1602,14 @@ $.global.CSVTableVisualizer = (function () {
         var fx = getEffectSafe(ctrl, effectName);
         if (!fx && effectName === "Y Label Track X") {
           fx = ensureTrackXSlider(ctrl, actC);
+        } else if (!fx && effectName === "Tracking H-Line Size") {
+          fx = ensureTrackingHLineSize(ctrl);
+        } else if (!fx && effectName === "Tracking H-Line Color") {
+          fx = ensureTrackingHLineColor(ctrl);
+        } else if (!fx && effectName === "Tracking H-Line Dash") {
+          fx = ensureTrackingHLineDash(ctrl);
+        } else if (!fx && effectName === "Tracking H-Line") {
+          fx = ensureTrackingHLineCheckbox(ctrl);
         }
 
         if (!fx) {
@@ -1520,6 +1622,10 @@ $.global.CSVTableVisualizer = (function () {
         function applyVal(rawVal) {
           if (type === "color") {
             fx.property("Color").setValue(hexToRgba(rawVal));
+            return true;
+          }
+          if (type === "checkbox") {
+            fx.property("Checkbox").setValue(rawVal ? 1 : 0);
             return true;
           }
           var numVal = parseFloat(rawVal);
@@ -1565,6 +1671,34 @@ $.global.CSVTableVisualizer = (function () {
           }
         }
 
+        // Ensure older comps that lacked the new H-Line style expressions get upgraded seamlessly
+        if (
+          (effectName === "Tracking H-Line Size" ||
+            effectName === "Tracking H-Line Color" ||
+            effectName === "Tracking H-Line Dash") &&
+          layerExists(actC, "Tracking_HLine")
+        ) {
+          var existingHLine = actC.layer("Tracking_HLine");
+          var needsRebuild = false;
+          try {
+            var stExpr = existingHLine
+              .property("Contents")
+              .property("HLine_Group")
+              .property("Contents")
+              .property("ADBE Vector Graphic - Stroke")
+              .property("Stroke Width").expression;
+            if (!stExpr || stExpr.indexOf("Tracking H-Line Size") === -1) {
+              needsRebuild = true;
+            }
+          } catch (chkErr) {
+            needsRebuild = true;
+          }
+          if (needsRebuild) {
+            buildTrackingHLine(actC);
+            organizeLayers(actC);
+          }
+        }
+
         if (undoStarted) {
           app.endUndoGroup();
           undoStarted = false;
@@ -1596,6 +1730,7 @@ $.global.CSVTableVisualizer = (function () {
         undoStarted = true;
 
         var ctrl = actC.layer("Control");
+        ensureAllTrackingHLineEffects(ctrl);
         var fx = ensureTrackingHLineCheckbox(ctrl);
         fx.property("Checkbox").setValue(enabled ? 1 : 0);
 

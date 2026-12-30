@@ -90,6 +90,8 @@
     trackingControlBody: document.getElementById("trackingControlBody"),
     trackXPresetBtns: document.querySelectorAll("#trackXPresets .preset-btn"),
     chkTrackingHLine: document.getElementById("chkTrackingHLine"),
+    hLineStyleBox: document.getElementById("hLineStyleBox"),
+    chkHLineDash: document.getElementById("chkHLineDash"),
 
     statusBar: document.getElementById("statusBar"),
     statusText: document.getElementById("statusText"),
@@ -105,14 +107,16 @@
     { key: "dotTrailSize", effect: "Dot trail size", rng: "rngDotTrail", num: "numDotTrail" },
     { key: "xLabelSize", effect: "X Label Size", rng: "rngXLabel", num: "numXLabel" },
     { key: "yLabelSize", effect: "Y Label Size", rng: "rngYLabel", num: "numYLabel" },
-    { key: "yLabelTrackX", effect: "Y Label Track X", rng: "rngYTrackX", num: "numYTrackX" }
+    { key: "yLabelTrackX", effect: "Y Label Track X", rng: "rngYTrackX", num: "numYTrackX" },
+    { key: "trackingHLineSize", effect: "Tracking H-Line Size", rng: "rngHLineSize", num: "numHLineSize" }
   ];
 
   var COLOR_MAP = [
     { key: "lineColor", effect: "Line color", input: "ctrlLineColor", swatch: "swatchLineColor", hex: "hexLineColor" },
     { key: "barColor", effect: "Bar color", input: "ctrlBarColor", swatch: "swatchBarColor", hex: "hexBarColor" },
     { key: "dotColor", effect: "Dot color", input: "ctrlDotColor", swatch: "swatchDotColor", hex: "hexDotColor" },
-    { key: "bgColor", effect: "Background color", input: "ctrlBgColor", swatch: "swatchBgColor", hex: "hexBgColor" }
+    { key: "bgColor", effect: "Background color", input: "ctrlBgColor", swatch: "swatchBgColor", hex: "hexBgColor" },
+    { key: "trackingHLineColor", effect: "Tracking H-Line Color", input: "ctrlHLineColor", swatch: "swatchHLineColor", hex: "hexHLineColor" }
   ];
 
   // ── Host Bridge Helper ──
@@ -388,10 +392,25 @@
       if (hexEl) hexEl.textContent = hexVal.toUpperCase();
     });
 
-    // Sync Tracking H-Line checkbox
+    // Sync Tracking H-Line checkbox & style sub-controls
+    var hLineEnabled = !!controls.trackingHLine;
     if (els.chkTrackingHLine) {
-      els.chkTrackingHLine.checked = !!controls.trackingHLine;
+      els.chkTrackingHLine.checked = hLineEnabled;
     }
+    if (els.chkHLineDash) {
+      els.chkHLineDash.checked = controls.trackingHLineDash !== false;
+      lastCommittedValues["Tracking H-Line Dash"] = els.chkHLineDash.checked;
+    }
+    updateHLineStyleEnabled(hLineEnabled);
+  }
+
+  function updateHLineStyleEnabled(enabled) {
+    if (!els.hLineStyleBox) return;
+    els.hLineStyleBox.classList.toggle("is-disabled", !enabled);
+    ["rngHLineSize", "numHLineSize", "ctrlHLineColor", "chkHLineDash"].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.disabled = !enabled;
+    });
   }
 
   // Commit control change to AE only on mouse release, Enter key, or blur/empty click
@@ -400,8 +419,11 @@
   function commitControlValue(effectName, type, value) {
     if (!state.isPluginComp) return;
 
-    var normalized = type === "color" ? String(value).toLowerCase() : Number(value);
-    if (type !== "color" && isNaN(normalized)) return;
+    var normalized =
+      type === "color"
+        ? String(value).toLowerCase()
+        : (type === "checkbox" ? !!value : Number(value));
+    if (type === "slider" && isNaN(normalized)) return;
     if (lastCommittedValues[effectName] === normalized) return;
 
     lastCommittedValues[effectName] = normalized;
@@ -414,7 +436,10 @@
       if (!res.ok && res.message) {
         setStatus(res.message, "error");
       } else {
-        var displayVal = type === "color" ? String(normalized).toUpperCase() : String(normalized);
+        var displayVal =
+          type === "color"
+            ? String(normalized).toUpperCase()
+            : (type === "checkbox" ? (normalized ? "ON" : "OFF") : String(normalized));
         setStatus(effectName + " → " + displayVal, "idle");
       }
     });
@@ -1096,15 +1121,25 @@
       els.chkTrackingHLine.addEventListener("change", function () {
         if (!state.isPluginComp) return;
         var enabled = !!els.chkTrackingHLine.checked;
+        updateHLineStyleEnabled(enabled);
         callHost("setTrackingHLine", { enabled: enabled }).then(function (res) {
           if (!res.ok) {
             els.chkTrackingHLine.checked = !enabled;
+            updateHLineStyleEnabled(!enabled);
             setStatus(res.message || "Gagal mengubah garis horizontal.", "error");
             return;
           }
           if (res.controls) applyControlValuesToUI(res.controls);
           setStatus(res.message, "success");
         });
+      });
+    }
+
+    // Horizontal Tracking Guide Line Dash toggle
+    if (els.chkHLineDash) {
+      els.chkHLineDash.addEventListener("change", function () {
+        if (!state.isPluginComp) return;
+        commitControlValue("Tracking H-Line Dash", "checkbox", !!els.chkHLineDash.checked);
       });
     }
   }

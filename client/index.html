@@ -550,7 +550,7 @@
               Aktifkan mode Tracking untuk menggeser posisi X seluruh layer YLabel secara live.
             </p>
 
-            <!-- Horizontal Tracking Guide Line Toggle -->
+            <!-- Horizontal Tracking Guide Line Toggle & Style -->
             <div class="switch-row">
               <div class="switch-copy">
                 <span class="switch-title">Garis Horizontal Pelacak</span>
@@ -560,6 +560,38 @@
                 <input type="checkbox" id="chkTrackingHLine" />
                 <span class="switch-track"></span>
               </label>
+            </div>
+
+            <div class="hline-style-box is-disabled" id="hLineStyleBox">
+              <div class="slider-row" data-effect="Tracking H-Line Size">
+                <div class="slider-top">
+                  <span class="slider-label">Ukuran Stroke</span>
+                  <div class="slider-val-box">
+                    <input type="number" class="slider-num" id="numHLineSize" min="0.5" max="50" step="0.5" value="1.5" disabled />
+                    <span class="slider-unit">px</span>
+                  </div>
+                </div>
+                <input type="range" class="slider-range" id="rngHLineSize" min="0.5" max="15" step="0.5" value="1.5" disabled />
+              </div>
+
+              <div class="hline-row-bottom">
+                <label class="color-tile compact">
+                  <input type="color" id="ctrlHLineColor" data-effect="Tracking H-Line Color" value="#40c4ff" disabled />
+                  <span class="color-swatch" id="swatchHLineColor"></span>
+                  <span class="color-meta">
+                    <span class="color-name">Warna</span>
+                    <span class="color-hex" id="hexHLineColor">#40C4FF</span>
+                  </span>
+                </label>
+
+                <div class="dash-pill">
+                  <span class="dash-label">Dash</span>
+                  <label class="switch" aria-label="Toggle Garis Putus-Putus">
+                    <input type="checkbox" id="chkHLineDash" checked disabled />
+                    <span class="switch-track"></span>
+                  </label>
+                </div>
+              </div>
             </div>
           </section>
         </div>

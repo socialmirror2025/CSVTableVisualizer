@@ -1202,6 +1202,59 @@ input[type="range"].slider-range:disabled {
   box-shadow: 0 0 8px rgba(56, 189, 248, 0.55);
 }
 
+/* ── Tracking H-Line Style Sub-Box ── */
+.hline-style-box {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin-top: 9px;
+  padding: 9px 10px;
+  border-radius: var(--radius-md);
+  background: rgba(255, 255, 255, 0.02);
+  border: 1px solid var(--border-subtle);
+  transition: opacity 160ms var(--ease);
+}
+
+.hline-style-box.is-disabled {
+  opacity: 0.42;
+  pointer-events: none;
+}
+
+.hline-row-bottom {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 8px;
+}
+
+.color-tile.compact {
+  padding: 5px 8px;
+  gap: 8px;
+}
+
+.color-tile.compact .color-swatch {
+  width: 19px;
+  height: 19px;
+  border-radius: 5px;
+}
+
+.dash-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 36px;
+  padding: 0 9px;
+  border-radius: var(--radius-md);
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+}
+
+.dash-label {
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
 /* ── Small / Icon Buttons ── */
 .text-btn {
   appearance: none;
