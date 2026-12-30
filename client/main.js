@@ -5,6 +5,7 @@
 
   // ── Application State ──
   var state = {
+    activeTab: "generator",
     csvPath: "",
     csvContent: "",
     csvFileName: "",
@@ -13,16 +14,25 @@
     csvData: [],
     mode: "line",
     decimals: 2,
+    activeCompName: "",
+    activeCompWidth: 1920,
+    activeCompHeight: 1080,
+    isPluginComp: false,
     trackingActive: false,
     comps: [],
     busy: false,
-    hasGenerated: false
+    isAdjustingControl: false,
+    lastSyncTs: 0
   };
 
   // ── DOM References ──
   var els = {
+    activeCompPill: document.getElementById("activeCompPill"),
     activeCompLabel: document.getElementById("activeCompLabel"),
-    btnRefreshState: document.getElementById("btnRefreshState"),
+    ctrlLiveDot: document.getElementById("ctrlLiveDot"),
+    tabButtons: document.querySelectorAll(".tab-btn"),
+    paneGenerator: document.getElementById("paneGenerator"),
+    paneControl: document.getElementById("paneControl"),
 
     csvBadge: document.getElementById("csvBadge"),
     csvDropzone: document.getElementById("csvDropzone"),
@@ -49,7 +59,7 @@
     compWidth: document.getElementById("compWidth"),
     compHeight: document.getElementById("compHeight"),
     timingSummary: document.getElementById("timingSummary"),
-    presetButtons: document.querySelectorAll(".preset-btn"),
+    presetButtons: document.querySelectorAll("#secTiming .preset-btn"),
 
     valPrefix: document.getElementById("valPrefix"),
     valSuffix: document.getElementById("valSuffix"),
@@ -58,8 +68,7 @@
 
     btnGenerate: document.getElementById("btnGenerate"),
     btnValueIndikator: document.getElementById("btnValueIndikator"),
-    btnTrackCenter: document.getElementById("btnTrackCenter"),
-    trackBtnLabel: document.getElementById("trackBtnLabel"),
+    trackToggleButtons: document.querySelectorAll(".js-track-toggle"),
 
     compCountBadge: document.getElementById("compCountBadge"),
     compSelect: document.getElementById("compSelect"),
@@ -71,9 +80,39 @@
     btnCancelDelete: document.getElementById("btnCancelDelete"),
     btnConfirmDelete: document.getElementById("btnConfirmDelete"),
 
+    // Live Control tab
+    ctrlEmptyState: document.getElementById("ctrlEmptyState"),
+    ctrlPanel: document.getElementById("ctrlPanel"),
+    ctrlCompName: document.getElementById("ctrlCompName"),
+    ctrlCompDims: document.getElementById("ctrlCompDims"),
+
+    trackingHudCard: document.getElementById("trackingHudCard"),
+    trackingControlBody: document.getElementById("trackingControlBody"),
+    trackXPresetBtns: document.querySelectorAll("#trackXPresets .preset-btn"),
+
     statusBar: document.getElementById("statusBar"),
-    statusText: document.getElementById("statusText")
+    statusText: document.getElementById("statusText"),
+    btnUndo: document.getElementById("btnUndo"),
+    btnRedo: document.getElementById("btnRedo")
   };
+
+  // Control descriptor mappings (100% of Control layer effects)
+  var SLIDER_MAP = [
+    { key: "lineSize", effect: "Line chart size", rng: "rngLineSize", num: "numLineSize" },
+    { key: "barSize", effect: "Bar size", rng: "rngBarSize", num: "numBarSize" },
+    { key: "dotCursorSize", effect: "Dot cursor size", rng: "rngDotCursor", num: "numDotCursor" },
+    { key: "dotTrailSize", effect: "Dot trail size", rng: "rngDotTrail", num: "numDotTrail" },
+    { key: "xLabelSize", effect: "X Label Size", rng: "rngXLabel", num: "numXLabel" },
+    { key: "yLabelSize", effect: "Y Label Size", rng: "rngYLabel", num: "numYLabel" },
+    { key: "yLabelTrackX", effect: "Y Label Track X", rng: "rngYTrackX", num: "numYTrackX" }
+  ];
+
+  var COLOR_MAP = [
+    { key: "lineColor", effect: "Line color", input: "ctrlLineColor", swatch: "swatchLineColor", hex: "hexLineColor" },
+    { key: "barColor", effect: "Bar color", input: "ctrlBarColor", swatch: "swatchBarColor", hex: "hexBarColor" },
+    { key: "dotColor", effect: "Dot color", input: "ctrlDotColor", swatch: "swatchDotColor", hex: "hexDotColor" },
+    { key: "bgColor", effect: "Background color", input: "ctrlBgColor", swatch: "swatchBgColor", hex: "hexBgColor" }
+  ];
 
   // ── Host Bridge Helper ──
   var hostChecked = false;
@@ -163,10 +202,23 @@
     els.statusText.title = message;
   }
 
+  function switchTab(tabName) {
+    state.activeTab = tabName;
+    Array.prototype.forEach.call(els.tabButtons, function (btn) {
+      var active = btn.getAttribute("data-tab") === tabName;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-selected", active ? "true" : "false");
+    });
+    els.paneGenerator.classList.toggle("active", tabName === "generator");
+    els.paneControl.classList.toggle("active", tabName === "control");
+  }
+
   function setBusy(isBusy, label) {
     state.busy = isBusy;
     els.btnGenerate.disabled = isBusy;
-    els.btnTrackCenter.disabled = isBusy;
+    Array.prototype.forEach.call(els.trackToggleButtons, function (btn) {
+      btn.disabled = isBusy;
+    });
     els.btnValueIndikator.disabled = isBusy || (!state.csvPath && !state.csvContent);
 
     var icon = els.btnGenerate.querySelector(".btn-icon");
@@ -184,7 +236,6 @@
     }
   }
 
-  // True rounding + negative sign support (matches host/index.jsx 100%)
   function formatNumberID(num, decimals) {
     if (isNaN(num)) return "0";
     var d = Math.max(0, Math.min(4, parseInt(decimals, 10) || 0));
@@ -236,17 +287,150 @@
     syncAspectPresetButtons();
   }
 
+  // ── Live Control UI Sync ──
+  function updateSliderVisualFill(rangeEl) {
+    if (!rangeEl) return;
+    var min = parseFloat(rangeEl.min) || 0;
+    var max = parseFloat(rangeEl.max) || 100;
+    var val = parseFloat(rangeEl.value);
+    if (isNaN(val)) val = min;
+    var pct = Math.max(0, Math.min(100, ((val - min) / Math.max(0.0001, max - min)) * 100));
+    var accentColor = rangeEl.id === "rngYTrackX" ? "var(--warning)" : "var(--accent)";
+    rangeEl.style.background =
+      "linear-gradient(to right, " + accentColor + " 0%, " + accentColor + " " + pct + "%, rgba(255,255,255,0.1) " + pct + "%, rgba(255,255,255,0.1) 100%)";
+  }
+
   function updateTrackingUI(isActive) {
     state.trackingActive = !!isActive;
-    if (state.trackingActive) {
-      els.btnTrackCenter.classList.add("tracking-active");
-      els.trackBtnLabel.textContent = "Back to Default";
+
+    Array.prototype.forEach.call(els.trackToggleButtons, function (btn) {
+      btn.classList.toggle("tracking-active", state.trackingActive);
+      var lbl = btn.querySelector(".js-track-label");
+      if (lbl) {
+        lbl.textContent = state.trackingActive ? "Back to Default" : "Tracking";
+      }
+    });
+
+    // Update Tracking HUD card inside Live Control
+    els.trackingHudCard.classList.toggle("is-active", state.trackingActive);
+    els.trackingControlBody.classList.toggle("is-disabled", !state.trackingActive);
+    var rngTrack = document.getElementById("rngYTrackX");
+    var numTrack = document.getElementById("numYTrackX");
+    if (rngTrack) rngTrack.disabled = !state.trackingActive;
+    if (numTrack) numTrack.disabled = !state.trackingActive;
+    Array.prototype.forEach.call(els.trackXPresetBtns, function (b) {
+      b.disabled = !state.trackingActive;
+    });
+
+    updateActiveCompHeader();
+  }
+
+  function updateActiveCompHeader() {
+    if (state.isPluginComp && state.activeCompName) {
+      els.activeCompLabel.textContent = state.activeCompName;
+      els.activeCompPill.setAttribute("data-state", state.trackingActive ? "tracking" : "connected");
+      els.ctrlLiveDot.classList.remove("hidden");
+    } else if (state.activeCompName) {
+      els.activeCompLabel.textContent = state.activeCompName;
+      els.activeCompPill.setAttribute("data-state", "disconnected");
+      els.ctrlLiveDot.classList.add("hidden");
     } else {
-      els.btnTrackCenter.classList.remove("tracking-active");
-      els.trackBtnLabel.textContent = "Tracking";
+      els.activeCompLabel.textContent = "Tidak ada comp";
+      els.activeCompPill.setAttribute("data-state", "disconnected");
+      els.ctrlLiveDot.classList.add("hidden");
     }
   }
 
+  function applyControlValuesToUI(controls) {
+    if (!state.isPluginComp || !controls) {
+      els.ctrlEmptyState.classList.remove("hidden");
+      els.ctrlPanel.classList.add("hidden");
+      return;
+    }
+
+    els.ctrlEmptyState.classList.add("hidden");
+    els.ctrlPanel.classList.remove("hidden");
+
+    els.ctrlCompName.textContent = state.activeCompName || "—";
+    els.ctrlCompDims.textContent = state.activeCompWidth + "×" + state.activeCompHeight;
+
+    // Update dynamic max for Y Label Track X slider to match active comp width
+    var rngTrackX = document.getElementById("rngYTrackX");
+    var numTrackX = document.getElementById("numYTrackX");
+    if (rngTrackX) rngTrackX.max = String(Math.max(100, state.activeCompWidth));
+    if (numTrackX) numTrackX.max = String(Math.max(100, state.activeCompWidth * 2));
+
+    // Sync sliders
+    SLIDER_MAP.forEach(function (item) {
+      var val = controls[item.key];
+      if (val === undefined || val === null) return;
+      var rng = document.getElementById(item.rng);
+      var num = document.getElementById(item.num);
+      if (rng) {
+        rng.value = String(val);
+        updateSliderVisualFill(rng);
+      }
+      if (num) num.value = String(val);
+    });
+
+    // Sync colors
+    COLOR_MAP.forEach(function (item) {
+      var hexVal = controls[item.key];
+      if (!hexVal) return;
+      var inp = document.getElementById(item.input);
+      var swatch = document.getElementById(item.swatch);
+      var hexEl = document.getElementById(item.hex);
+      if (inp) inp.value = hexVal;
+      if (swatch) swatch.style.backgroundColor = hexVal;
+      if (hexEl) hexEl.textContent = hexVal.toUpperCase();
+    });
+  }
+
+  // Throttled sender for smooth real-time dragging + atomic Undo commit in AE
+  var throttleTimers = {};
+  var pendingValues = {};
+  var dragStartValues = {};
+
+  function pushControlUpdate(effectName, type, value, immediate, recordUndo, prevValue) {
+    if (!state.isPluginComp) return;
+
+    if (immediate) {
+      if (throttleTimers[effectName]) {
+        clearTimeout(throttleTimers[effectName]);
+        delete throttleTimers[effectName];
+      }
+      delete pendingValues[effectName];
+      var payload = {
+        effectName: effectName,
+        type: type,
+        value: value,
+        recordUndo: !!recordUndo
+      };
+      if (prevValue !== undefined) payload.prevValue = prevValue;
+      callHost("setControlValue", payload).then(function (res) {
+        if (!res.ok && res.message) setStatus(res.message, "error");
+      });
+      return;
+    }
+
+    pendingValues[effectName] = { type: type, value: value };
+    if (throttleTimers[effectName]) return;
+
+    throttleTimers[effectName] = setTimeout(function () {
+      var p = pendingValues[effectName];
+      delete throttleTimers[effectName];
+      delete pendingValues[effectName];
+      if (!p) return;
+      callHost("setControlValue", {
+        effectName: effectName,
+        type: p.type,
+        value: p.value,
+        recordUndo: false
+      });
+    }, 45);
+  }
+
+  // ── Sparkline & CSV Helpers ──
   function renderSparkline(data) {
     if (!data || data.length < 2) {
       els.sparkLine.setAttribute("d", "");
@@ -329,7 +513,6 @@
       els.csvFileMeta.textContent =
         "Min " + formatNumberID(summary.min, 0) + "  ·  Max " + formatNumberID(summary.max, 0);
 
-      // Keep Min Y / Max Y empty by default so Auto Nice Scale works cleanly
       if (!keepManualRange) {
         els.minY.value = "";
         els.maxY.value = "";
@@ -350,7 +533,6 @@
     }
   }
 
-  // Client-side multi-column CSV parser fallback (drag-and-drop without file.path)
   function splitCSVLineClient(line, delimiter) {
     var cols = [];
     var current = "";
@@ -502,23 +684,30 @@
     els.compNormalBar.classList.remove("hidden");
   }
 
-  // ── Actions ──
-  async function refreshAppState(silent) {
-    var res = await callHost("getAppState");
-    if (!res.ok) {
-      if (!silent) setStatus(res.message || "Gagal menyinkronkan status.", "error");
-      return;
-    }
+  // ── Core State Sync (Triggered by Mouse Enter / Panel Focus) ──
+  function applyAppStateSnapshot(res) {
+    state.activeCompName = res.activeCompName || "";
+    state.activeCompWidth = res.activeCompWidth || 1920;
+    state.activeCompHeight = res.activeCompHeight || 1080;
+    state.isPluginComp = !!res.isPluginComp;
 
-    els.activeCompLabel.textContent = res.activeCompName
-      ? "Aktif: " + res.activeCompName
-      : "After Effects Panel";
     updateTrackingUI(res.trackingActive);
-    renderCompsList(res.comps);
-
-    if (!silent) setStatus("Status disinkronkan.", "idle");
+    applyControlValuesToUI(res.controls);
+    if (res.comps) renderCompsList(res.comps);
   }
 
+  async function syncOnPanelFocus() {
+    if (state.busy || state.isAdjustingControl) return;
+    var now = Date.now();
+    if (now - state.lastSyncTs < 280) return;
+    state.lastSyncTs = now;
+
+    var res = await callHost("getAppState");
+    if (!res.ok) return;
+    applyAppStateSnapshot(res);
+  }
+
+  // ── Actions ──
   async function browseCSV() {
     setStatus("Membuka dialog file CSV...", "working");
     var res = await callHost("browseCSV");
@@ -650,12 +839,19 @@
       return;
     }
 
-    state.hasGenerated = true;
     els.btnValueIndikator.disabled = false;
-    els.activeCompLabel.textContent = "Aktif: " + res.compName;
     if (res.durComp) els.durComp.value = String(res.durComp);
     updateTimingSummary();
-    updateTrackingUI(res.trackingActive);
+
+    applyAppStateSnapshot({
+      activeCompName: res.compName,
+      activeCompWidth: res.activeCompWidth,
+      activeCompHeight: res.activeCompHeight,
+      isPluginComp: res.isPluginComp,
+      trackingActive: res.trackingActive,
+      controls: res.controls,
+      comps: res.comps
+    });
     renderCompsList(res.comps, res.compName);
     setStatus(res.message, "success");
   }
@@ -699,6 +895,7 @@
       return;
     }
     updateTrackingUI(res.trackingActive);
+    if (res.controls) applyControlValuesToUI(res.controls);
     setStatus(res.message, "success");
   }
 
@@ -711,8 +908,7 @@
       return;
     }
     els.compName.value = res.activeCompName;
-    els.activeCompLabel.textContent = "Aktif: " + res.activeCompName;
-    updateTrackingUI(res.trackingActive);
+    applyAppStateSnapshot(res);
     setStatus(res.message, "success");
   }
 
@@ -729,13 +925,162 @@
       return;
     }
     renderCompsList(res.comps);
+    syncOnPanelFocus();
     setStatus(res.message, "success");
+  }
+
+  async function handleUndo() {
+    if (state.busy) return;
+    var res = await callHost("undo");
+    if (!res.ok) {
+      setStatus(res.message || "Undo gagal.", "error");
+      return;
+    }
+    applyAppStateSnapshot(res);
+    setStatus(res.message || "Undo berhasil.", "idle");
+  }
+
+  async function handleRedo() {
+    if (state.busy) return;
+    var res = await callHost("redo");
+    if (!res.ok) {
+      setStatus(res.message || "Redo gagal.", "error");
+      return;
+    }
+    applyAppStateSnapshot(res);
+    setStatus(res.message || "Redo berhasil.", "idle");
+  }
+
+  // ── Bind Live Control Sliders & Colors ──
+  function bindLiveControls() {
+    SLIDER_MAP.forEach(function (item) {
+      var rng = document.getElementById(item.rng);
+      var num = document.getElementById(item.num);
+      if (!rng || !num) return;
+
+      updateSliderVisualFill(rng);
+
+      rng.addEventListener("pointerdown", function () {
+        state.isAdjustingControl = true;
+        dragStartValues[item.effect] = parseFloat(rng.value);
+      });
+      rng.addEventListener("pointerup", function () {
+        state.isAdjustingControl = false;
+      });
+
+      rng.addEventListener("input", function () {
+        if (dragStartValues[item.effect] === undefined) {
+          dragStartValues[item.effect] = parseFloat(num.value);
+        }
+        num.value = rng.value;
+        updateSliderVisualFill(rng);
+        pushControlUpdate(item.effect, "slider", parseFloat(rng.value), false, false);
+      });
+
+      rng.addEventListener("change", function () {
+        state.isAdjustingControl = false;
+        var prev = dragStartValues[item.effect];
+        delete dragStartValues[item.effect];
+        num.value = rng.value;
+        updateSliderVisualFill(rng);
+        pushControlUpdate(item.effect, "slider", parseFloat(rng.value), true, true, prev);
+      });
+
+      num.addEventListener("focus", function () {
+        state.isAdjustingControl = true;
+        dragStartValues[item.effect] = parseFloat(num.value);
+      });
+      num.addEventListener("blur", function () {
+        state.isAdjustingControl = false;
+      });
+
+      num.addEventListener("input", function () {
+        var val = parseFloat(num.value);
+        if (isNaN(val)) return;
+        rng.value = String(val);
+        updateSliderVisualFill(rng);
+        pushControlUpdate(item.effect, "slider", val, false, false);
+      });
+
+      num.addEventListener("change", function () {
+        var val = parseFloat(num.value);
+        if (isNaN(val)) return;
+        var prev = dragStartValues[item.effect];
+        delete dragStartValues[item.effect];
+        rng.value = String(val);
+        updateSliderVisualFill(rng);
+        pushControlUpdate(item.effect, "slider", val, true, true, prev);
+      });
+    });
+
+    COLOR_MAP.forEach(function (item) {
+      var inp = document.getElementById(item.input);
+      var swatch = document.getElementById(item.swatch);
+      var hexEl = document.getElementById(item.hex);
+      if (!inp) return;
+
+      if (swatch) swatch.style.backgroundColor = inp.value;
+
+      inp.addEventListener("focus", function () {
+        state.isAdjustingControl = true;
+        dragStartValues[item.effect] = inp.value;
+      });
+      inp.addEventListener("click", function () {
+        if (dragStartValues[item.effect] === undefined) {
+          dragStartValues[item.effect] = inp.value;
+        }
+      });
+      inp.addEventListener("blur", function () {
+        state.isAdjustingControl = false;
+      });
+
+      inp.addEventListener("input", function () {
+        if (swatch) swatch.style.backgroundColor = inp.value;
+        if (hexEl) hexEl.textContent = inp.value.toUpperCase();
+        pushControlUpdate(item.effect, "color", inp.value, false, false);
+      });
+
+      inp.addEventListener("change", function () {
+        state.isAdjustingControl = false;
+        var prev = dragStartValues[item.effect];
+        delete dragStartValues[item.effect];
+        if (swatch) swatch.style.backgroundColor = inp.value;
+        if (hexEl) hexEl.textContent = inp.value.toUpperCase();
+        pushControlUpdate(item.effect, "color", inp.value, true, true, prev);
+      });
+    });
+
+    // Quick Track X alignment presets
+    Array.prototype.forEach.call(els.trackXPresetBtns, function (btn) {
+      btn.addEventListener("click", function () {
+        if (!state.trackingActive || !state.isPluginComp) return;
+        var pct = parseFloat(btn.getAttribute("data-track-pct")) || 0.45;
+        var targetX = Math.round(state.activeCompWidth * pct);
+        var rng = document.getElementById("rngYTrackX");
+        var num = document.getElementById("numYTrackX");
+        var prev = rng ? parseFloat(rng.value) : undefined;
+        if (rng) {
+          rng.value = String(targetX);
+          updateSliderVisualFill(rng);
+        }
+        if (num) num.value = String(targetX);
+        pushControlUpdate("Y Label Track X", "slider", targetX, true, true, prev);
+      });
+    });
   }
 
   // ── Event Bindings ──
   function bindEvents() {
-    els.btnRefreshState.addEventListener("click", function () {
-      refreshAppState(false);
+    // Tab switching
+    Array.prototype.forEach.call(els.tabButtons, function (btn) {
+      btn.addEventListener("click", function () {
+        var nextTab = btn.getAttribute("data-tab");
+        switchTab(nextTab);
+        if (nextTab === "control") {
+          state.lastSyncTs = 0;
+          syncOnPanelFocus();
+        }
+      });
     });
 
     // Dropzone click & keyboard
@@ -835,7 +1180,9 @@
     // Primary & secondary actions
     els.btnGenerate.addEventListener("click", handleGenerate);
     els.btnValueIndikator.addEventListener("click", handleAddValueIndikator);
-    els.btnTrackCenter.addEventListener("click", handleToggleTracking);
+    Array.prototype.forEach.call(els.trackToggleButtons, function (btn) {
+      btn.addEventListener("click", handleToggleTracking);
+    });
 
     // Composition management
     els.btnOpenComp.addEventListener("click", handleOpenComp);
@@ -844,13 +1191,39 @@
     els.btnConfirmDelete.addEventListener("click", handleConfirmDelete);
     els.compSelect.addEventListener("change", hideDeleteConfirm);
 
+    // Live Controls (sliders, colors, Track X presets)
+    bindLiveControls();
+
+    // Undo / Redo buttons + keyboard shortcuts (Ctrl/Cmd+Z, Ctrl/Cmd+Shift+Z, Ctrl/Cmd+Y)
+    els.btnUndo.addEventListener("click", handleUndo);
+    els.btnRedo.addEventListener("click", handleRedo);
+
+    window.addEventListener("keydown", function (e) {
+      var mod = e.ctrlKey || e.metaKey;
+      if (!mod) return;
+      var tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : "";
+      var type = (e.target && e.target.type) ? e.target.type.toLowerCase() : "";
+      // Let native text editing undo work when actively typing in text/number fields
+      if (tag === "textarea" || (tag === "input" && (type === "text" || type === "number"))) {
+        return;
+      }
+
+      var key = (e.key || "").toLowerCase();
+      if (key === "z" && !e.shiftKey) {
+        e.preventDefault();
+        handleUndo();
+      } else if ((key === "z" && e.shiftKey) || key === "y") {
+        e.preventDefault();
+        handleRedo();
+      }
+    });
+
     // Theme changes from After Effects
     csInterface.addEventListener(CSInterface.THEME_COLOR_CHANGED_EVENT, syncHostTheme);
 
-    // Refresh AE state when panel regains focus
-    window.addEventListener("focus", function () {
-      if (!state.busy) refreshAppState(true);
-    });
+    // Active Comp detection ONLY via mouse enter & panel focus triggers (no polling!)
+    document.documentElement.addEventListener("mouseenter", syncOnPanelFocus);
+    window.addEventListener("focus", syncOnPanelFocus);
   }
 
   // ── Init ──
@@ -858,8 +1231,9 @@
     syncHostTheme();
     updateTimingSummary();
     updateIndicatorPreview();
+    updateTrackingUI(false);
     bindEvents();
-    refreshAppState(true);
+    syncOnPanelFocus();
   }
 
   init();

@@ -383,6 +383,33 @@ $.global.CSVTableVisualizer = (function () {
     return [r / 255, g / 255, b / 255, 1];
   }
 
+  function clamp01(v) {
+    if (isNaN(v)) return 0;
+    return v < 0 ? 0 : (v > 1 ? 1 : v);
+  }
+
+  function rgbaToHex(rgba) {
+    if (!rgba || rgba.length < 3) return "#ffffff";
+    function toByteHex(f) {
+      var n = Math.round(clamp01(f) * 255);
+      var s = n.toString(16);
+      return s.length < 2 ? "0" + s : s;
+    }
+    return "#" + toByteHex(rgba[0]) + toByteHex(rgba[1]) + toByteHex(rgba[2]);
+  }
+
+  function hexToRgba(hexStr) {
+    var s = trimStr(hexStr).replace(/^#/, "");
+    if (s.length === 3) {
+      s = s.charAt(0) + s.charAt(0) + s.charAt(1) + s.charAt(1) + s.charAt(2) + s.charAt(2);
+    }
+    if (s.length !== 6) return [1, 1, 1, 1];
+    var r = parseInt(s.substr(0, 2), 16) / 255;
+    var g = parseInt(s.substr(2, 2), 16) / 255;
+    var b = parseInt(s.substr(4, 2), 16) / 255;
+    return [clamp01(r), clamp01(g), clamp01(b), 1];
+  }
+
   function getOrCreateComp(name, w, h, dur, fps) {
     var proj = app.project;
     for (var i = 1; i <= proj.numItems; i++) {
@@ -537,11 +564,71 @@ $.global.CSVTableVisualizer = (function () {
   }
 
   // ── LOGIKA LAYER CONTROL ──
+  function getEffectSafe(ctrlLayer, effectName) {
+    try {
+      return ctrlLayer.property("Effects").property(effectName);
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function ensureTrackXSlider(ctrlLayer, comp) {
+    var fx = getEffectSafe(ctrlLayer, "Y Label Track X");
+    if (!fx) {
+      fx = ctrlLayer.property("Effects").addProperty("ADBE Slider Control");
+      fx.name = "Y Label Track X";
+      fx.property("Slider").setValue(Math.round(comp.width * 0.45));
+    }
+    return fx;
+  }
+
+  function readControlValues(comp) {
+    if (!comp || !layerExists(comp, "Control")) return null;
+    var ctrl = comp.layer("Control");
+    var defaultTrackX = Math.round(comp.width * 0.45);
+
+    function readSlider(name, fallback) {
+      var fx = getEffectSafe(ctrl, name);
+      if (!fx) return fallback;
+      try {
+        var v = fx.property("Slider").value;
+        return isNaN(v) ? fallback : Math.round(v * 100) / 100;
+      } catch (e) {
+        return fallback;
+      }
+    }
+
+    function readColor(name, fallbackHex) {
+      var fx = getEffectSafe(ctrl, name);
+      if (!fx) return fallbackHex;
+      try {
+        return rgbaToHex(fx.property("Color").value);
+      } catch (e) {
+        return fallbackHex;
+      }
+    }
+
+    return {
+      lineSize: readSlider("Line chart size", 3),
+      dotCursorSize: readSlider("Dot cursor size", 16),
+      dotTrailSize: readSlider("Dot trail size", 6),
+      barSize: readSlider("Bar size", 24),
+      xLabelSize: readSlider("X Label Size", 100),
+      yLabelSize: readSlider("Y Label Size", 100),
+      yLabelTrackX: readSlider("Y Label Track X", defaultTrackX),
+      lineColor: readColor("Line color", "#40c4ff"),
+      barColor: readColor("Bar color", "#64ff64"),
+      dotColor: readColor("Dot color", "#ff6464"),
+      bgColor: readColor("Background color", "#14141f")
+    };
+  }
+
   function getOrCreateControlLayer(comp, defaultBarW) {
     var ctrlLayer = null;
     if (layerExists(comp, "Control")) {
       ctrlLayer = comp.layer("Control");
       ctrlLayer.label = 11;
+      ensureTrackXSlider(ctrlLayer, comp);
     } else {
       ctrlLayer = comp.layers.addNull();
       ctrlLayer.name = "Control";
@@ -570,6 +657,10 @@ $.global.CSVTableVisualizer = (function () {
       var fxYLabelSize = ctrlLayer.property("Effects").addProperty("ADBE Slider Control");
       fxYLabelSize.name = "Y Label Size";
       fxYLabelSize.property("Slider").setValue(100);
+
+      var fxYTrackX = ctrlLayer.property("Effects").addProperty("ADBE Slider Control");
+      fxYTrackX.name = "Y Label Track X";
+      fxYTrackX.property("Slider").setValue(Math.round(comp.width * 0.45));
 
       ctrlLayer.property("Effects").addProperty("ADBE Color Control").name = "Line color";
       ctrlLayer.property("Effects").addProperty("ADBE Color Control").name = "Bar color";
@@ -1115,8 +1206,10 @@ $.global.CSVTableVisualizer = (function () {
       var lyr = comp.layer(i);
       if (lyr.parent === mover) lyr.parent = null;
       if (lyr.name.indexOf("YLabel_") === 0) {
-        var currPos = lyr.property("Transform").property("Position").value;
-        lyr.property("Transform").property("Position").setValue([m.yLabelX, currPos[1]]);
+        var posProp = lyr.property("Transform").property("Position");
+        posProp.expression = "";
+        var currPos = posProp.value;
+        posProp.setValue([m.yLabelX, currPos[1]]);
       }
     }
     mover.remove();
@@ -1124,6 +1217,10 @@ $.global.CSVTableVisualizer = (function () {
 
   function enableTracking(comp) {
     if (layerExists(comp, "Chart_Mover")) return;
+
+    if (layerExists(comp, "Control")) {
+      ensureTrackXSlider(comp.layer("Control"), comp);
+    }
 
     var mover = comp.layers.addNull();
     mover.name = "Chart_Mover";
@@ -1133,6 +1230,14 @@ $.global.CSVTableVisualizer = (function () {
     var targetPrefixes = [
       "Line_Chart", "Baseline", "Bar_", "Trail_", "Grid_VLine_", "XLabel_"
     ];
+
+    var yTrackExpr =
+      "try {\n" +
+      "    var tx = thisComp.layer('Control').effect('Y Label Track X')('Slider');\n" +
+      "    [tx, value[1]];\n" +
+      "} catch(e) {\n" +
+      "    value;\n" +
+      "}";
 
     for (var i = 1; i <= comp.numLayers; i++) {
       var lyr = comp.layer(i);
@@ -1148,9 +1253,11 @@ $.global.CSVTableVisualizer = (function () {
       if (match) lyr.parent = mover;
 
       if (lName.indexOf("YLabel_") === 0) {
-        var currPos = lyr.property("Transform").property("Position").value;
+        var posProp = lyr.property("Transform").property("Position");
+        var currPos = posProp.value;
         var hudX = comp.width * 0.45;
-        lyr.property("Transform").property("Position").setValue([hudX, currPos[1]]);
+        posProp.setValue([hudX, currPos[1]]);
+        posProp.expression = yTrackExpr;
       }
     }
 
@@ -1272,15 +1379,171 @@ $.global.CSVTableVisualizer = (function () {
       try {
         var actC = app.project ? app.project.activeItem : null;
         var isComp = actC && actC instanceof CompItem;
+        var isPluginComp = isComp ? layerExists(actC, "Control") : false;
         return stringifyJSON({
           ok: true,
           activeCompName: isComp ? actC.name : "",
+          activeCompWidth: isComp ? actC.width : 1920,
+          activeCompHeight: isComp ? actC.height : 1080,
+          isPluginComp: isPluginComp,
           trackingActive: isComp ? layerExists(actC, "Chart_Mover") : false,
           hasLineChart: isComp ? layerExists(actC, "Line_Chart") : false,
+          controls: isPluginComp ? readControlValues(actC) : null,
           comps: getVisualizerComps()
         });
       } catch (e) {
         return stringifyJSON({ ok: false, message: e.message, comps: [] });
+      }
+    },
+
+    setControlValue: function (encodedPayload) {
+      var undoStarted = false;
+      try {
+        var params = decodePayload(encodedPayload);
+        var actC = app.project ? app.project.activeItem : null;
+        if (!actC || !(actC instanceof CompItem) || !layerExists(actC, "Control")) {
+          return stringifyJSON({
+            ok: false,
+            message: "Komposisi aktif bukan hasil generate plugin (layer Control tidak ditemukan)."
+          });
+        }
+
+        var ctrl = actC.layer("Control");
+        var effectName = trimStr(params.effectName);
+        var type = params.type || "slider";
+        if (!effectName) {
+          return stringifyJSON({ ok: false, message: "Nama controller kosong." });
+        }
+
+        var fx = getEffectSafe(ctrl, effectName);
+        if (!fx && effectName === "Y Label Track X") {
+          fx = ensureTrackXSlider(ctrl, actC);
+        }
+
+        if (!fx) {
+          return stringifyJSON({
+            ok: false,
+            message: "Effect '" + effectName + "' tidak ditemukan pada layer Control."
+          });
+        }
+
+        function applyVal(rawVal) {
+          if (type === "color") {
+            fx.property("Color").setValue(hexToRgba(rawVal));
+            return true;
+          }
+          var numVal = parseFloat(rawVal);
+          if (isNaN(numVal)) return false;
+          fx.property("Slider").setValue(numVal);
+          return true;
+        }
+
+        // Atomic undo for live dragging:
+        // Restore pre-drag value outside undo group, then apply final value inside ONE clean Undo Group.
+        if (params.recordUndo && params.prevValue !== undefined && params.prevValue !== null && params.prevValue !== "") {
+          applyVal(params.prevValue);
+        }
+
+        if (params.recordUndo) {
+          app.beginUndoGroup("CSVTableVisualizer: " + effectName);
+          undoStarted = true;
+        }
+
+        if (!applyVal(params.value)) {
+          if (undoStarted) { app.endUndoGroup(); undoStarted = false; }
+          return stringifyJSON({ ok: false, message: "Nilai slider tidak valid." });
+        }
+
+        // If user adjusts Y Label Track X while tracking is active on an older comp
+        // whose YLabels lacked the expression, auto-attach it.
+        if (type !== "color" && effectName === "Y Label Track X" && layerExists(actC, "Chart_Mover")) {
+          var yTrackExpr =
+            "try {\n" +
+            "    var tx = thisComp.layer('Control').effect('Y Label Track X')('Slider');\n" +
+            "    [tx, value[1]];\n" +
+            "} catch(e) {\n" +
+            "    value;\n" +
+            "}";
+          for (var i = 1; i <= actC.numLayers; i++) {
+            var lyr = actC.layer(i);
+            if (lyr.name.indexOf("YLabel_") === 0) {
+              var posProp = lyr.property("Transform").property("Position");
+              if (!posProp.expression || posProp.expression.indexOf("Y Label Track X") === -1) {
+                posProp.expression = yTrackExpr;
+              }
+            }
+          }
+        }
+
+        if (undoStarted) {
+          app.endUndoGroup();
+          undoStarted = false;
+        }
+
+        return stringifyJSON({ ok: true });
+      } catch (e) {
+        if (undoStarted) {
+          try { app.endUndoGroup(); } catch (err2) {}
+        }
+        return stringifyJSON({ ok: false, message: "Gagal mengubah control: " + e.message });
+      }
+    },
+
+    undo: function () {
+      try {
+        var cmdId = 16;
+        if (typeof app.findMenuCommandId === "function") {
+          var found = app.findMenuCommandId("Undo");
+          if (found && found > 0) cmdId = found;
+        }
+        app.executeCommand(cmdId);
+
+        var actC = app.project ? app.project.activeItem : null;
+        var isComp = actC && actC instanceof CompItem;
+        var isPluginComp = isComp ? layerExists(actC, "Control") : false;
+        return stringifyJSON({
+          ok: true,
+          message: "Undo berhasil dijalankan.",
+          activeCompName: isComp ? actC.name : "",
+          activeCompWidth: isComp ? actC.width : 1920,
+          activeCompHeight: isComp ? actC.height : 1080,
+          isPluginComp: isPluginComp,
+          trackingActive: isComp ? layerExists(actC, "Chart_Mover") : false,
+          hasLineChart: isComp ? layerExists(actC, "Line_Chart") : false,
+          controls: isPluginComp ? readControlValues(actC) : null,
+          comps: getVisualizerComps()
+        });
+      } catch (e) {
+        return stringifyJSON({ ok: false, message: "Undo gagal: " + e.message });
+      }
+    },
+
+    redo: function () {
+      try {
+        var cmdId = 2035;
+        if (typeof app.findMenuCommandId === "function") {
+          var found = app.findMenuCommandId("Redo");
+          if (found && found > 0) cmdId = found;
+        }
+        app.executeCommand(cmdId);
+
+        var actC = app.project ? app.project.activeItem : null;
+        var isComp = actC && actC instanceof CompItem;
+        var isPluginComp = isComp ? layerExists(actC, "Control") : false;
+        return stringifyJSON({
+          ok: true,
+          message: "Redo berhasil dijalankan.",
+          activeCompName: isComp ? actC.name : "",
+          activeCompWidth: isComp ? actC.width : 1920,
+          activeCompHeight: isComp ? actC.height : 1080,
+          isPluginComp: isPluginComp,
+          trackingActive: isComp ? layerExists(actC, "Chart_Mover") : false,
+          hasLineChart: isComp ? layerExists(actC, "Line_Chart") : false,
+          controls: isPluginComp ? readControlValues(actC) : null,
+          comps: getVisualizerComps()
+        });
+      } catch (e) {
+        return stringifyJSON({ ok: false, message: "Redo gagal: " + e.message });
       }
     },
 
@@ -1385,9 +1648,13 @@ $.global.CSVTableVisualizer = (function () {
           ok: true,
           message: msg,
           compName: comp.name,
+          activeCompWidth: comp.width,
+          activeCompHeight: comp.height,
+          isPluginComp: true,
           durComp: durComp,
           trackingActive: layerExists(comp, "Chart_Mover"),
           hasLineChart: layerExists(comp, "Line_Chart"),
+          controls: readControlValues(comp),
           comps: getVisualizerComps()
         });
       } catch (e) {
@@ -1477,6 +1744,7 @@ $.global.CSVTableVisualizer = (function () {
           return stringifyJSON({
             ok: true,
             trackingActive: false,
+            controls: readControlValues(comp),
             message: "Tracking dimatikan. Grafik & Label Y kembali normal."
           });
         } else {
@@ -1495,7 +1763,8 @@ $.global.CSVTableVisualizer = (function () {
           return stringifyJSON({
             ok: true,
             trackingActive: true,
-            message: "Tracking & Centering aktif! Label Y menjadi HUD di tengah."
+            controls: readControlValues(comp),
+            message: "Tracking & Centering aktif! Geser posisi X YLabel di tab Live Control."
           });
         }
       } catch (e) {
@@ -1518,8 +1787,12 @@ $.global.CSVTableVisualizer = (function () {
         return stringifyJSON({
           ok: true,
           activeCompName: comp.name,
+          activeCompWidth: comp.width,
+          activeCompHeight: comp.height,
+          isPluginComp: layerExists(comp, "Control"),
           trackingActive: layerExists(comp, "Chart_Mover"),
           hasLineChart: layerExists(comp, "Line_Chart"),
+          controls: readControlValues(comp),
           message: "Membuka komposisi '" + comp.name + "'."
         });
       } catch (e) {
