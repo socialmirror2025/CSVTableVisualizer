@@ -1290,6 +1290,15 @@ $.global.CSVTableVisualizer = (function () {
     moveLayerToTop("Chart_Title");
     moveLayerToTop("Chart_Mover");
     moveLayerToTop("Control");
+
+    if (layerExists(comp, "Background")) {
+      comp.layer("Background").moveToEnd();
+      if (layerExists(comp, "Grid_Lines")) {
+        comp.layer("Grid_Lines").moveBefore(comp.layer("Background"));
+      }
+    } else if (layerExists(comp, "Grid_Lines")) {
+      comp.layer("Grid_Lines").moveToEnd();
+    }
   }
 
   // True rounding + negative number support + Indonesian thousand/decimal separators
@@ -1704,9 +1713,8 @@ $.global.CSVTableVisualizer = (function () {
     return ctrlLayer;
   }
 
-  function buildYAxisLabelsAndGrid(comp, bounds) {
+  function buildYAxisLabels(comp, bounds) {
     // Always rebuild so scale/data/resolution changes stay 100% synced
-    removeLayersWithPrefix(comp, "Grid_Line_");
     removeLayersWithPrefix(comp, "YLabel_");
 
     var m = getLayoutMetrics(comp);
@@ -1716,40 +1724,6 @@ $.global.CSVTableVisualizer = (function () {
       var ratio = g / bounds.gridRows;
       var currentVal = bounds.min + (ratio * bounds.range);
       var yAbs = m.yBaseAbs - (ratio * m.chartH);
-
-      var gridLayer = comp.layers.addShape();
-      gridLayer.name = "Grid_Line_" + g;
-      gridLayer.property("Transform").property("Position").setValue([m.anchorX, m.anchorY]);
-
-      var gc = gridLayer.property("Contents");
-      var gg = gc.addProperty("ADBE Vector Group");
-      gg.name = "Grid_Group";
-      var ggc = gg.property("Contents");
-
-      var gp = ggc.addProperty("ADBE Vector Shape - Group");
-      var gs = new Shape();
-      gs.vertices = [[m.padX - m.anchorX, yAbs - m.anchorY], [m.w - m.padX - m.anchorX, yAbs - m.anchorY]];
-      gs.inTangents = [[0, 0], [0, 0]];
-      gs.outTangents = [[0, 0], [0, 0]];
-      gs.closed = false;
-      gp.property("Path").setValue(gs);
-      gp.property("Path").expression =
-        "try {\n" +
-        MARGIN_EXPR_HEADER +
-        "var _y = _yBot - (" + ratio.toFixed(6) + ") * _yH;\n" +
-        "createPath([[_x0 - _ax, _y - _ay], [_x1 - _ax, _y - _ay]], [], [], false);\n" +
-        "} catch(e) { value; }";
-
-      var gstroke = ggc.addProperty("ADBE Vector Graphic - Stroke");
-      gstroke.property("Color").setValue([0.5, 0.5, 0.5, 1]);
-      gstroke.property("Stroke Width").setValue(1);
-      gstroke.property("Opacity").setValue(20);
-
-      if (comp.layer("Background") !== null) {
-        gridLayer.moveBefore(comp.layer("Background"));
-      } else {
-        gridLayer.moveToEnd();
-      }
 
       var labelStr = formatCurrency(currentVal, yDec);
       var txtLayer = comp.layers.addText(labelStr);
@@ -1786,7 +1760,6 @@ $.global.CSVTableVisualizer = (function () {
   function buildXAxisLabels(comp, data, maxXLabels) {
     // Always rebuild when called; auto-skips X labels cleanly when data.length > 24
     removeLayersWithPrefix(comp, "XLabel_");
-    removeLayersWithPrefix(comp, "Grid_VLine_");
     removeLayersWithPrefix(comp, "XLabel_Group_Marker");
 
     var marker = comp.layers.addSolid([0, 0, 0], "XLabel_Group_Marker", 1, 1, 1);
@@ -1803,40 +1776,6 @@ $.global.CSVTableVisualizer = (function () {
       var i = pickedIndices[p];
       var frac = i / Math.max(1, data.length - 1);
       var x = m.xStartAbs + frac * m.chartW;
-
-      var vGridLayer = comp.layers.addShape();
-      vGridLayer.name = "Grid_VLine_" + i;
-      vGridLayer.property("Transform").property("Position").setValue([m.anchorX, m.anchorY]);
-
-      var gc = vGridLayer.property("Contents");
-      var gg = gc.addProperty("ADBE Vector Group");
-      gg.name = "Grid_Group";
-      var ggc = gg.property("Contents");
-
-      var gp = ggc.addProperty("ADBE Vector Shape - Group");
-      var gs = new Shape();
-      gs.vertices = [[x - m.anchorX, m.yBaseAbs - m.anchorY], [x - m.anchorX, m.padY - m.anchorY]];
-      gs.inTangents = [[0, 0], [0, 0]];
-      gs.outTangents = [[0, 0], [0, 0]];
-      gs.closed = false;
-      gp.property("Path").setValue(gs);
-      gp.property("Path").expression =
-        "try {\n" +
-        MARGIN_EXPR_HEADER +
-        "var _x = _cStart + (" + frac.toFixed(6) + ") * _cW;\n" +
-        "createPath([[_x - _ax, _yBot - _ay], [_x - _ax, _yTop - _ay]], [], [], false);\n" +
-        "} catch(e) { value; }";
-
-      var gstroke = ggc.addProperty("ADBE Vector Graphic - Stroke");
-      gstroke.property("Color").setValue([0.5, 0.5, 0.5, 1]);
-      gstroke.property("Stroke Width").setValue(1);
-      gstroke.property("Opacity").setValue(20);
-
-      if (comp.layer("Background") !== null) {
-        vGridLayer.moveBefore(comp.layer("Background"));
-      } else {
-        vGridLayer.moveToEnd();
-      }
 
       var txtLayer = comp.layers.addText(data[i].tanggal);
       txtLayer.name = "XLabel_" + i + "_" + data[i].tanggal;
@@ -1876,19 +1815,28 @@ $.global.CSVTableVisualizer = (function () {
     }
   }
 
-  function buildBaseline(comp) {
+  // Unified single ShapeLayer containing Baseline + Grid_Horizontal + Grid_Vertical
+  // Margin-aware & Tracking-aware (Grid_Vertical follows Chart_Mover X automatically; H-Grid & Baseline stay full-width HUD)
+  function buildUnifiedGridLines(comp, data, bounds, maxXLabels) {
+    removeLayersWithPrefix(comp, "Grid_Line_");
+    removeLayersWithPrefix(comp, "Grid_VLine_");
     removeLayersWithPrefix(comp, "Baseline");
+    removeLayersWithPrefix(comp, "Grid_Lines");
+
     var m = getLayoutMetrics(comp);
+    var gridLayer = comp.layers.addShape();
+    gridLayer.name = "Grid_Lines";
+    gridLayer.property("Transform").property("Position").setValue([m.anchorX, m.anchorY]);
 
-    var baseLayer = comp.layers.addShape();
-    baseLayer.name = "Baseline";
-    baseLayer.property("Transform").property("Position").setValue([m.anchorX, m.anchorY]);
+    var rootContents = gridLayer.property("Contents");
 
-    var bc = baseLayer.property("Contents");
-    var bg = bc.addProperty("ADBE Vector Group");
-    bg.name = "Base";
-    var bgc = bg.property("Contents");
-    var bp = bgc.addProperty("ADBE Vector Shape - Group");
+    // 1. Baseline group (on top inside Grid_Lines)
+    var baseGrp = rootContents.addProperty("ADBE Vector Group");
+    baseGrp.name = "Baseline";
+    var baseContents = baseGrp.property("Contents");
+
+    var bp = baseContents.addProperty("ADBE Vector Shape - Group");
+    bp.name = "Baseline_Path";
     var bs = new Shape();
     bs.vertices = [[m.padX - m.anchorX, m.yBaseAbs - m.anchorY], [m.w - m.padX - m.anchorX, m.yBaseAbs - m.anchorY]];
     bs.inTangents = [[0, 0], [0, 0]];
@@ -1901,17 +1849,84 @@ $.global.CSVTableVisualizer = (function () {
       "createPath([[_x0 - _ax, _yBot - _ay], [_x1 - _ax, _yBot - _ay]], [], [], false);\n" +
       "} catch(e) { value; }";
 
-    var bstroke = bgc.addProperty("ADBE Vector Graphic - Stroke");
-    bstroke.property("Color").setValue([0.4, 0.4, 0.4, 1]);
-    bstroke.property("Stroke Width").setValue(1);
+    var bStroke = baseContents.addProperty("ADBE Vector Graphic - Stroke");
+    bStroke.property("Color").setValue([0.4, 0.4, 0.4, 1]);
+    bStroke.property("Stroke Width").setValue(1);
+    bStroke.property("Opacity").setValue(100);
 
-    if (layerExists(comp, "Grid_Line_0")) {
-      baseLayer.moveBefore(comp.layer("Grid_Line_0"));
-    } else if (layerExists(comp, "Background")) {
-      baseLayer.moveBefore(comp.layer("Background"));
-    } else {
-      baseLayer.moveToEnd();
+    // 2. Grid_Horizontal group (all horizontal Y grid lines sharing 1 clean Stroke)
+    var hGrp = rootContents.addProperty("ADBE Vector Group");
+    hGrp.name = "Grid_Horizontal";
+    var hContents = hGrp.property("Contents");
+
+    for (var g = 0; g <= bounds.gridRows; g++) {
+      var ratio = g / bounds.gridRows;
+      var yAbs = m.yBaseAbs - (ratio * m.chartH);
+
+      var hp = hContents.addProperty("ADBE Vector Shape - Group");
+      hp.name = "HLine_" + g;
+      var hs = new Shape();
+      hs.vertices = [[m.padX - m.anchorX, yAbs - m.anchorY], [m.w - m.padX - m.anchorX, yAbs - m.anchorY]];
+      hs.inTangents = [[0, 0], [0, 0]];
+      hs.outTangents = [[0, 0], [0, 0]];
+      hs.closed = false;
+      hp.property("Path").setValue(hs);
+      hp.property("Path").expression =
+        "try {\n" +
+        MARGIN_EXPR_HEADER +
+        "var _y = _yBot - (" + ratio.toFixed(6) + ") * _yH;\n" +
+        "createPath([[_x0 - _ax, _y - _ay], [_x1 - _ax, _y - _ay]], [], [], false);\n" +
+        "} catch(e) { value; }";
     }
+
+    var hStroke = hContents.addProperty("ADBE Vector Graphic - Stroke");
+    hStroke.property("Color").setValue([0.5, 0.5, 0.5, 1]);
+    hStroke.property("Stroke Width").setValue(1);
+    hStroke.property("Opacity").setValue(20);
+
+    // 3. Grid_Vertical group (all vertical X grid lines sharing 1 clean Stroke, synced to Chart_Mover when Tracking is ON)
+    var vGrp = rootContents.addProperty("ADBE Vector Group");
+    vGrp.name = "Grid_Vertical";
+    var vContents = vGrp.property("Contents");
+
+    var pickedIndices = getXAxisIndices(data.length, maxXLabels);
+    for (var p = 0; p < pickedIndices.length; p++) {
+      var idx = pickedIndices[p];
+      var frac = idx / Math.max(1, data.length - 1);
+      var xAbs = m.xStartAbs + frac * m.chartW;
+
+      var vp = vContents.addProperty("ADBE Vector Shape - Group");
+      vp.name = "VLine_" + idx;
+      var vs = new Shape();
+      vs.vertices = [[xAbs - m.anchorX, m.yBaseAbs - m.anchorY], [xAbs - m.anchorX, m.padY - m.anchorY]];
+      vs.inTangents = [[0, 0], [0, 0]];
+      vs.outTangents = [[0, 0], [0, 0]];
+      vs.closed = false;
+      vp.property("Path").setValue(vs);
+      vp.property("Path").expression =
+        "try {\n" +
+        MARGIN_EXPR_HEADER +
+        "var _dx = 0;\n" +
+        "try { _dx = thisComp.layer('Chart_Mover').transform.position[0]; } catch(eTrack) {}\n" +
+        "var _x = _cStart + (" + frac.toFixed(6) + ") * _cW + _dx;\n" +
+        "createPath([[_x - _ax, _yBot - _ay], [_x - _ax, _yTop - _ay]], [], [], false);\n" +
+        "} catch(e) { value; }";
+    }
+
+    var vStroke = vContents.addProperty("ADBE Vector Graphic - Stroke");
+    vStroke.property("Color").setValue([0.5, 0.5, 0.5, 1]);
+    vStroke.property("Stroke Width").setValue(1);
+    vStroke.property("Opacity").setValue(20);
+
+    gridLayer = collapseShapeLayer(gridLayer, "Grid_Lines", null, null);
+
+    if (layerExists(comp, "Background")) {
+      gridLayer.moveBefore(comp.layer("Background"));
+    } else {
+      gridLayer.moveToEnd();
+    }
+
+    return gridLayer;
   }
 
   function buildTrackingHLine(comp) {
@@ -3584,21 +3599,23 @@ $.global.CSVTableVisualizer = (function () {
         addChartTitle(comp, chartTitle);
 
         // Smart Signature Caching:
-        // Only rebuild X/Y labels, grids, Baseline, and Tracking_HLine when missing or when data/bounds/dimensions actually changed.
-        var hasXAxis = hasLayerWithPrefix(comp, "XLabel_") && hasLayerWithPrefix(comp, "Grid_VLine_");
+        // Only rebuild X/Y labels, unified Grid_Lines, and Tracking_HLine when missing or when data/bounds/dimensions actually changed.
+        var hasXAxis = hasLayerWithPrefix(comp, "XLabel_");
         if (!hasXAxis || meta.xSig !== xSig) {
           buildXAxisLabels(comp, data, effectiveMaxX);
           meta.xSig = xSig;
         }
 
-        var hasYAxis = hasLayerWithPrefix(comp, "YLabel_") && hasLayerWithPrefix(comp, "Grid_Line_");
+        var hasYAxis = hasLayerWithPrefix(comp, "YLabel_");
         if (!hasYAxis || meta.ySig !== ySig) {
-          buildYAxisLabelsAndGrid(comp, bounds);
+          buildYAxisLabels(comp, bounds);
           meta.ySig = ySig;
         }
 
-        if (!layerExists(comp, "Baseline") || meta.dimSig !== dimSig) {
-          buildBaseline(comp);
+        var gridSig = xSig + "|" + ySig;
+        if (!layerExists(comp, "Grid_Lines") || meta.gridSig !== gridSig) {
+          buildUnifiedGridLines(comp, data, bounds, effectiveMaxX);
+          meta.gridSig = gridSig;
         }
 
         if (!layerExists(comp, "Tracking_HLine") || meta.dimSig !== dimSig) {
@@ -3883,22 +3900,24 @@ $.global.CSVTableVisualizer = (function () {
         var rebuiltX = false;
         var rebuiltY = false;
 
-        var hasXAxis = hasLayerWithPrefix(comp, "XLabel_") && hasLayerWithPrefix(comp, "Grid_VLine_");
+        var hasXAxis = hasLayerWithPrefix(comp, "XLabel_");
         if (!hasXAxis || meta.xSig !== xSig) {
           buildXAxisLabels(comp, data, effectiveMaxX);
           meta.xSig = xSig;
           rebuiltX = true;
         }
 
-        var hasYAxis = hasLayerWithPrefix(comp, "YLabel_") && hasLayerWithPrefix(comp, "Grid_Line_");
+        var hasYAxis = hasLayerWithPrefix(comp, "YLabel_");
         if (!hasYAxis || meta.ySig !== ySig) {
-          buildYAxisLabelsAndGrid(comp, bounds);
+          buildYAxisLabels(comp, bounds);
           meta.ySig = ySig;
           rebuiltY = true;
         }
 
-        if (!layerExists(comp, "Baseline") || meta.dimSig !== dimSig) {
-          buildBaseline(comp);
+        var gridSig = xSig + "|" + ySig;
+        if (!layerExists(comp, "Grid_Lines") || meta.gridSig !== gridSig) {
+          buildUnifiedGridLines(comp, data, bounds, effectiveMaxX);
+          meta.gridSig = gridSig;
         }
 
         if (!layerExists(comp, "Tracking_HLine") || meta.dimSig !== dimSig) {
