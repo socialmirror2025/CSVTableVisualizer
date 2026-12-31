@@ -2614,7 +2614,15 @@ $.global.CSVTableVisualizer = (function () {
       "while (reg.test(mainStr)) { mainStr = mainStr.replace(reg, '$1.$2'); }\n" +
       "'" + prefEsc + "' + (isNeg ? '-' : '') + mainStr + decStr + '" + suffEsc + "';";
 
-    tagLayer.property("Transform").property("Position").setValue([m.w / 2, (m.h / 2) - 150]);
+    var defaultIndPos = [m.w / 2, (m.h / 2) - 150];
+    if (layerExists(comp, "Chart_Mover")) {
+      tagLayer.property("Transform").property("Position").setValue([1119, 897]);
+      var trackMeta = readBuildMeta(ctrlLayer);
+      trackMeta.preTrackIndPos = defaultIndPos;
+      writeBuildMeta(ctrlLayer, trackMeta);
+    } else {
+      tagLayer.property("Transform").property("Position").setValue(defaultIndPos);
+    }
     tagLayer.property("Transform").property("Scale").expression =
       "try { var s = thisComp.layer('Control').effect('Indicator Size')('Slider'); [s, s]; } catch(e) { value; }";
 
@@ -2689,7 +2697,10 @@ $.global.CSVTableVisualizer = (function () {
   }
 
   // ── FUNGSI INTI TRACKING & CENTERING ──
-  function disableTracking(comp) {
+  var TRACKING_VERTICAL_YLABEL_X = 764;
+  var TRACKING_VERTICAL_IND_POS = [1119, 897];
+
+  function disableTracking(comp, keepStateForRebuild) {
     if (!layerExists(comp, "Chart_Mover")) return;
     var mover = comp.layer("Chart_Mover");
     var m = getLayoutMetrics(comp);
@@ -2712,13 +2723,76 @@ $.global.CSVTableVisualizer = (function () {
       }
     }
     mover.remove();
+
+    if (!keepStateForRebuild) {
+      var ctrl = layerExists(comp, "Control") ? comp.layer("Control") : null;
+      var meta = readBuildMeta(ctrl);
+
+      // Reset Y Label Track X slider back to default
+      if (ctrl) {
+        var fxTrackX = getEffectSafe(ctrl, "Y Label Track X");
+        if (fxTrackX) {
+          fxTrackX.property("Slider").setValue(Math.round(comp.width * 0.45));
+        }
+      }
+
+      // Reset Value_Indikator position back to pre-tracking / default position
+      if (layerExists(comp, "Value_Indikator")) {
+        var resetPos = [m.w / 2, (m.h / 2) - 150];
+        if (
+          meta.preTrackIndPos &&
+          meta.preTrackIndPos.length >= 2 &&
+          !isNaN(meta.preTrackIndPos[0]) &&
+          !isNaN(meta.preTrackIndPos[1])
+        ) {
+          resetPos = [Number(meta.preTrackIndPos[0]), Number(meta.preTrackIndPos[1])];
+        }
+        try {
+          comp.layer("Value_Indikator").property("Transform").property("Position").setValue(resetPos);
+        } catch (eIndR) {}
+      }
+
+      if (ctrl && meta.preTrackIndPos !== undefined) {
+        delete meta.preTrackIndPos;
+        writeBuildMeta(ctrl, meta);
+      }
+    }
   }
 
-  function enableTracking(comp) {
+  function enableTracking(comp, keepStateForRebuild) {
     if (layerExists(comp, "Chart_Mover")) return;
 
-    if (layerExists(comp, "Control")) {
-      ensureTrackXSlider(comp.layer("Control"), comp);
+    var ctrl = layerExists(comp, "Control") ? comp.layer("Control") : null;
+    if (ctrl) {
+      var fxTrackX = ensureTrackXSlider(ctrl, comp);
+      if (!keepStateForRebuild) {
+        fxTrackX.property("Slider").setValue(TRACKING_VERTICAL_YLABEL_X);
+      }
+    }
+
+    // Position Value_Indikator for vertical video framing when entering Tracking mode
+    if (!keepStateForRebuild && layerExists(comp, "Value_Indikator")) {
+      var indLayer = comp.layer("Value_Indikator");
+      var indPosProp = indLayer.property("Transform").property("Position");
+      if (ctrl) {
+        var meta = readBuildMeta(ctrl);
+        try {
+          var curInd = indPosProp.value;
+          var isAlreadyTrackPos =
+            curInd &&
+            Math.abs(curInd[0] - TRACKING_VERTICAL_IND_POS[0]) < 0.5 &&
+            Math.abs(curInd[1] - TRACKING_VERTICAL_IND_POS[1]) < 0.5;
+          if (!isAlreadyTrackPos && curInd && curInd.length >= 2) {
+            meta.preTrackIndPos = [curInd[0], curInd[1]];
+          } else if (!meta.preTrackIndPos) {
+            meta.preTrackIndPos = [comp.width / 2, (comp.height / 2) - 150];
+          }
+          writeBuildMeta(ctrl, meta);
+        } catch (eSave) {}
+      }
+      try {
+        indPosProp.setValue([TRACKING_VERTICAL_IND_POS[0], TRACKING_VERTICAL_IND_POS[1]]);
+      } catch (eSetInd) {}
     }
 
     var mover = comp.layers.addNull();
@@ -2756,8 +2830,7 @@ $.global.CSVTableVisualizer = (function () {
         // Keep unified margin+tracking expression intact; only attach fallback expression on legacy layers
         if (!posProp.expression || posProp.expression.indexOf("Y Label Track X") === -1) {
           var currPos = posProp.value;
-          var hudX = comp.width * 0.45;
-          posProp.setValue([hudX, currPos[1]]);
+          posProp.setValue([TRACKING_VERTICAL_YLABEL_X, currPos[1]]);
           posProp.expression = yTrackExpr;
         }
       }
@@ -3575,7 +3648,7 @@ $.global.CSVTableVisualizer = (function () {
         var wasTracking = false;
         if (layerExists(comp, "Chart_Mover")) {
           wasTracking = true;
-          disableTracking(comp);
+          disableTracking(comp, true);
         }
 
         var m = getLayoutMetrics(comp);
@@ -3662,7 +3735,7 @@ $.global.CSVTableVisualizer = (function () {
         organizeLayers(comp);
 
         if (wasTracking) {
-          enableTracking(comp);
+          enableTracking(comp, true);
         }
 
         app.endUndoGroup();
@@ -3873,7 +3946,7 @@ $.global.CSVTableVisualizer = (function () {
         var wasTracking = false;
         if (layerExists(comp, "Chart_Mover")) {
           wasTracking = true;
-          disableTracking(comp);
+          disableTracking(comp, true);
         }
 
         var m = getLayoutMetrics(comp);
@@ -4059,7 +4132,7 @@ $.global.CSVTableVisualizer = (function () {
         organizeLayers(comp);
 
         if (wasTracking) {
-          enableTracking(comp);
+          enableTracking(comp, true);
         }
 
         app.endUndoGroup();
@@ -4124,7 +4197,7 @@ $.global.CSVTableVisualizer = (function () {
             ok: true,
             trackingActive: true,
             controls: readControlValues(comp),
-            message: "Tracking & Centering aktif! Geser posisi X YLabel di tab Live Control."
+            message: "Tracking aktif (YLabel X: 764, Indikator: 1119, 897 — siap untuk video vertikal)."
           });
         }
       } catch (e) {
