@@ -92,7 +92,11 @@
     statusBar: document.getElementById("statusBar"),
     statusText: document.getElementById("statusText"),
     btnUndo: document.getElementById("btnUndo"),
-    btnRedo: document.getElementById("btnRedo")
+    btnRedo: document.getElementById("btnRedo"),
+
+    loadingOverlay: document.getElementById("loadingOverlay"),
+    loadingTitle: document.getElementById("loadingTitle"),
+    loadingSub: document.getElementById("loadingSub")
   };
 
   // Control descriptor mappings (100% of Control layer effects)
@@ -212,6 +216,30 @@
     });
     els.paneGenerator.classList.toggle("active", tabName === "generator");
     els.paneControl.classList.toggle("active", tabName === "control");
+  }
+
+  function showLoadingScreen(title, subtitle) {
+    if (els.loadingTitle) els.loadingTitle.textContent = title || "Sedang Menggenerate Grafik";
+    if (els.loadingSub) {
+      els.loadingSub.textContent =
+        subtitle || "Mohon menunggu, sedang membangun layer di After Effects...";
+    }
+    if (els.loadingOverlay) els.loadingOverlay.classList.remove("hidden");
+  }
+
+  function hideLoadingScreen() {
+    if (els.loadingOverlay) els.loadingOverlay.classList.add("hidden");
+  }
+
+  // Wait for Chromium to paint the loading overlay before blocking AE ExtendScript runs
+  function waitForNextPaint() {
+    return new Promise(function (resolve) {
+      requestAnimationFrame(function () {
+        requestAnimationFrame(function () {
+          setTimeout(resolve, 25);
+        });
+      });
+    });
   }
 
   function setBusy(isBusy, label) {
@@ -882,9 +910,19 @@
       return;
     }
 
+    var modeLabel =
+      state.mode === "line" ? "Line Chart" : (state.mode === "bar" ? "Bar Chart" : "Dot Moving");
+
     updateTimingSummary();
     setBusy(true, "Memproses...");
-    setStatus("Membuat visualisasi " + state.mode.toUpperCase() + "...", "working");
+    showLoadingScreen(
+      "Menggenerate " + modeLabel,
+      "Mohon menunggu, sedang membangun layer di After Effects..."
+    );
+    setStatus("Menggenerate " + modeLabel + ", mohon menunggu...", "working");
+
+    // Ensure loading screen is visibly rendered before AE starts building layers
+    await waitForNextPaint();
 
     var payload = {
       csvPath: state.csvPath,
@@ -902,11 +940,16 @@
       mode: state.mode
     };
 
-    var res = await callHost("generate", payload);
-    setBusy(false);
+    var res;
+    try {
+      res = await callHost("generate", payload);
+    } finally {
+      hideLoadingScreen();
+      setBusy(false);
+    }
 
-    if (!res.ok) {
-      setStatus(res.message || "Gagal membuat visualisasi.", "error");
+    if (!res || !res.ok) {
+      setStatus((res && res.message) || "Gagal membuat visualisasi.", "error");
       return;
     }
 
@@ -933,7 +976,13 @@
     }
 
     setBusy(true, "Menambahkan...");
-    setStatus("Menambahkan Value Indikator...", "working");
+    showLoadingScreen(
+      "Menambahkan Value Indikator",
+      "Mohon menunggu, sedang membuat indikator nilai di After Effects..."
+    );
+    setStatus("Menambahkan Value Indikator, mohon menunggu...", "working");
+
+    await waitForNextPaint();
 
     var payload = {
       csvPath: state.csvPath,
@@ -946,11 +995,16 @@
       decimals: state.decimals
     };
 
-    var res = await callHost("addValueIndikator", payload);
-    setBusy(false);
+    var res;
+    try {
+      res = await callHost("addValueIndikator", payload);
+    } finally {
+      hideLoadingScreen();
+      setBusy(false);
+    }
 
-    if (!res.ok) {
-      setStatus(res.message || "Gagal menambahkan Value Indikator.", "error");
+    if (!res || !res.ok) {
+      setStatus((res && res.message) || "Gagal menambahkan Value Indikator.", "error");
       return;
     }
 

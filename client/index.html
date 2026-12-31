@@ -591,6 +591,26 @@
         </button>
       </div>
     </footer>
+
+    <!-- Minimalist Full-Panel Loading Screen -->
+    <div class="loading-overlay hidden" id="loadingOverlay" role="status" aria-live="polite" aria-busy="true">
+      <div class="loading-card">
+        <div class="loading-ring-wrap" aria-hidden="true">
+          <span class="loading-ring"></span>
+          <svg class="loading-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="3 17 9 11 13 15 21 7" />
+            <polyline points="16 7 21 7 21 12" />
+          </svg>
+        </div>
+        <div class="loading-copy">
+          <p class="loading-title" id="loadingTitle">Sedang Menggenerate Grafik</p>
+          <p class="loading-sub" id="loadingSub">Mohon menunggu, sedang membangun layer di After Effects...</p>
+        </div>
+        <div class="loading-bar" aria-hidden="true">
+          <span class="loading-bar-fill"></span>
+        </div>
+      </div>
+    </div>
   </div>
 
   <script src="./lib/CSInterface.js"></script>
