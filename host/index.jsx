@@ -700,8 +700,12 @@ $.global.CSVTableVisualizer = (function () {
     }
 
     movePrefixToTop("Bar_");
+    moveLayerToTop("Low_Line");
+    moveLayerToTop("High_Line");
     moveLayerToTop("Tracking_HLine");
     moveLayerToTop("Line_Chart");
+    moveLayerToTop("Low_Label");
+    moveLayerToTop("High_Label");
     movePrefixToTop("Trail_");
     moveLayerToTop("Dot_Cursor");
     moveLayerToTop("Value_Indikator_BG");
@@ -860,6 +864,43 @@ $.global.CSVTableVisualizer = (function () {
     ensureTrackingHLineDash(ctrlLayer);
   }
 
+  function ensureHighLowEffects(ctrlLayer) {
+    var fxVis = getEffectSafe(ctrlLayer, "High-Low Lines");
+    if (!fxVis) {
+      fxVis = ctrlLayer.property("Effects").addProperty("ADBE Checkbox Control");
+      fxVis.name = "High-Low Lines";
+      fxVis.property("Checkbox").setValue(0); // Hidden by default!
+    }
+
+    var fxSize = getEffectSafe(ctrlLayer, "High-Low Size");
+    if (!fxSize) {
+      fxSize = ctrlLayer.property("Effects").addProperty("ADBE Slider Control");
+      fxSize.name = "High-Low Size";
+      fxSize.property("Slider").setValue(1.5);
+    }
+
+    var fxDash = getEffectSafe(ctrlLayer, "High-Low Dash");
+    if (!fxDash) {
+      fxDash = ctrlLayer.property("Effects").addProperty("ADBE Checkbox Control");
+      fxDash.name = "High-Low Dash";
+      fxDash.property("Checkbox").setValue(1);
+    }
+
+    var fxHighCol = getEffectSafe(ctrlLayer, "High Color");
+    if (!fxHighCol) {
+      fxHighCol = ctrlLayer.property("Effects").addProperty("ADBE Color Control");
+      fxHighCol.name = "High Color";
+      try { fxHighCol.property("Color").setValue(hex(52, 211, 153)); } catch (e) {}
+    }
+
+    var fxLowCol = getEffectSafe(ctrlLayer, "Low Color");
+    if (!fxLowCol) {
+      fxLowCol = ctrlLayer.property("Effects").addProperty("ADBE Color Control");
+      fxLowCol.name = "Low Color";
+      try { fxLowCol.property("Color").setValue(hex(248, 113, 113)); } catch (e) {}
+    }
+  }
+
   function ensureMarginSliders(ctrlLayer, comp) {
     var m = getLayoutMetrics(comp);
     var defs = [
@@ -988,6 +1029,12 @@ $.global.CSVTableVisualizer = (function () {
       trackingHLineSize: readSlider("Tracking H-Line Size", 1.5),
       trackingHLineColor: readColor("Tracking H-Line Color", readColor("Line color", "#40c4ff")),
       trackingHLineDash: readCheckbox("Tracking H-Line Dash", true),
+      hasHighLow: layerExists(comp, "High_Line") || layerExists(comp, "Low_Line"),
+      highLowVisible: readCheckbox("High-Low Lines", false),
+      highLowSize: readSlider("High-Low Size", 1.5),
+      highLowDash: readCheckbox("High-Low Dash", true),
+      highColor: readColor("High Color", "#34d399"),
+      lowColor: readColor("Low Color", "#f87171"),
       hasIndicator: layerExists(comp, "Value_Indikator"),
       indicatorVisible: layerExists(comp, "Value_Indikator") ? !!comp.layer("Value_Indikator").enabled : false,
       indicatorAlign: Math.round(readSlider("Indicator Align", 1)),
@@ -1011,6 +1058,7 @@ $.global.CSVTableVisualizer = (function () {
       ctrlLayer.label = 11;
       ensureTrackXSlider(ctrlLayer, comp);
       ensureAllTrackingHLineEffects(ctrlLayer);
+      ensureHighLowEffects(ctrlLayer);
       ensureMarginSliders(ctrlLayer, comp);
       ensureIndicatorEffects(ctrlLayer);
     } else {
@@ -1044,6 +1092,7 @@ $.global.CSVTableVisualizer = (function () {
 
       ensureMarginSliders(ctrlLayer, comp);
       ensureIndicatorEffects(ctrlLayer);
+      ensureHighLowEffects(ctrlLayer);
 
       var fxYTrackX = ctrlLayer.property("Effects").addProperty("ADBE Slider Control");
       fxYTrackX.name = "Y Label Track X";
@@ -1391,6 +1440,155 @@ $.global.CSVTableVisualizer = (function () {
     }
 
     return hLayer;
+  }
+
+  function buildHighLowLines(comp, data, bounds, duration) {
+    removeLayersWithPrefix(comp, "High_Line");
+    removeLayersWithPrefix(comp, "Low_Line");
+    removeLayersWithPrefix(comp, "High_Label");
+    removeLayersWithPrefix(comp, "Low_Label");
+
+    if (!data || data.length === 0) return;
+
+    var minVal = data[0].nilai;
+    var maxVal = data[0].nilai;
+    for (var i = 1; i < data.length; i++) {
+      if (data[i].nilai < minVal) minVal = data[i].nilai;
+      if (data[i].nilai > maxVal) maxVal = data[i].nilai;
+    }
+
+    var m = getLayoutMetrics(comp);
+    var yDec = getYLabelDecimals(bounds);
+    var maxRatio = (maxVal - bounds.min) / bounds.range;
+    var minRatio = (minVal - bounds.min) / bounds.range;
+
+    // Start animations right after chart build finishes
+    var tLineStart = (typeof duration === "number" && !isNaN(duration) && duration >= 0) ? duration : 4;
+    var tLineEnd = tLineStart + 0.6;
+    var tLblStart = tLineStart + 0.15;
+    var tLblEnd = tLineStart + 0.6;
+
+    function createRefLineAndLabel(layerName, labelName, tagText, ratioVal, colorEffectName) {
+      var yAbs = m.yBaseAbs - ratioVal * m.chartH;
+
+      var lineLyr = comp.layers.addShape();
+      lineLyr.name = layerName;
+      lineLyr.property("Transform").property("Position").setValue([m.anchorX, m.anchorY]);
+
+      var lc = lineLyr.property("Contents");
+      var lg = lc.addProperty("ADBE Vector Group");
+      lg.name = "HL_Group";
+      var lgc = lg.property("Contents");
+
+      var lp = lgc.addProperty("ADBE Vector Shape - Group");
+      var ls = new Shape();
+      ls.vertices = [[m.padX - m.anchorX, yAbs - m.anchorY], [m.w - m.padX - m.anchorX, yAbs - m.anchorY]];
+      ls.inTangents = [[0, 0], [0, 0]];
+      ls.outTangents = [[0, 0], [0, 0]];
+      ls.closed = false;
+      lp.property("Path").setValue(ls);
+      lp.property("Path").expression =
+        "try {\n" +
+        MARGIN_EXPR_HEADER +
+        "var _y = _yBot - (" + ratioVal.toFixed(6) + ") * _yH;\n" +
+        "createPath([[_x0 - _ax, _y - _ay], [_x1 - _ax, _y - _ay]], [], [], false);\n" +
+        "} catch(e) { value; }";
+
+      var stroke = lgc.addProperty("ADBE Vector Graphic - Stroke");
+      stroke.property("Stroke Width").setValue(1.5);
+      stroke.property("Stroke Width").expression =
+        "try { thisComp.layer('Control').effect('High-Low Size')('Slider'); } catch(e) { 1.5; }";
+      stroke.property("Color").expression =
+        "try { thisComp.layer('Control').effect('" + colorEffectName + "')('Color'); } catch(e) { [1, 1, 1, 1]; }";
+
+      try {
+        var dashes = stroke.property("Dashes");
+        if (dashes) {
+          var dProp = dashes.addProperty("ADBE Vector Stroke Dash 1");
+          var gProp = dashes.addProperty("ADBE Vector Stroke Gap 1");
+          dProp.setValue(8);
+          gProp.setValue(6);
+          dProp.expression =
+            "try { (thisComp.layer('Control').effect('High-Low Dash')('Checkbox') == 1) ? 8 : Math.max(thisComp.width, 2000); } catch(e) { 8; }";
+          gProp.expression =
+            "try { (thisComp.layer('Control').effect('High-Low Dash')('Checkbox') == 1) ? 6 : 0; } catch(e) { 6; }";
+        }
+      } catch (dashErr) {}
+
+      // Trim Paths IN animation from left (0% -> 100%) starting right after chart build finishes
+      var trim = lgc.addProperty("ADBE Vector Filter - Trim");
+      trim.property("Start").setValue(0);
+      trim.property("End").setValue(0);
+      trim.property("End").setValueAtTime(tLineStart, 0);
+      trim.property("End").setValueAtTime(tLineEnd, 100);
+      for (var k = 1; k <= trim.property("End").numKeys; k++) {
+        trim.property("End").setTemporalEaseAtKey(
+          k,
+          [new KeyframeEase(0, 75)],
+          [new KeyframeEase(0, 33)]
+        );
+      }
+
+      lineLyr.property("Transform").property("Opacity").expression =
+        "try { (thisComp.layer('Control').effect('High-Low Lines')('Checkbox') == 1) ? 75 : 0; } catch(e) { 0; }";
+
+      // Collapse shape layer cleanly in AE Timeline (preserves Trim Paths keyframes & expressions)
+      try {
+        if (typeof lineLyr.duplicate === "function") {
+          var dup = lineLyr.duplicate();
+          lineLyr.remove();
+          dup.name = layerName;
+          dup.selected = false;
+        } else {
+          lineLyr.selected = false;
+        }
+      } catch (dupE) {
+        try { lineLyr.selected = false; } catch (selE) {}
+      }
+
+      // Companion label with Slide-Up + Fade-In Opacity starting after chart build finishes
+      var lblLyr = comp.layers.addText(tagText);
+      lblLyr.name = labelName;
+      var tp = lblLyr.property("Source Text").value;
+      tp.resetCharStyle();
+      tp.fontSize = 13;
+      tp.fillColor = [1, 1, 1];
+      tp.justification = ParagraphJustification.RIGHT_JUSTIFY;
+      lblLyr.property("Source Text").setValue(tp);
+
+      var rect = lblLyr.sourceRectAtTime(0, false);
+      lblLyr.property("Transform").property("Anchor Point").setValue([
+        rect.left + rect.width,
+        rect.top + rect.height
+      ]);
+      lblLyr.property("Transform").property("Position").setValue([m.w - m.padX, yAbs - 6]);
+      lblLyr.property("Transform").property("Position").expression =
+        "try {\n" +
+        MARGIN_EXPR_HEADER +
+        "var _y = _yBot - (" + ratioVal.toFixed(6) + ") * _yH;\n" +
+        "var _slideY = easeOut(time, " + tLblStart.toFixed(3) + ", " + tLblEnd.toFixed(3) + ", 18, 0);\n" +
+        "[_x1, _y - 6 + _slideY];\n" +
+        "} catch(e) { value; }";
+      lblLyr.property("Transform").property("Scale").expression =
+        "try { var s = thisComp.layer('Control').effect('Y Label Size')('Slider'); [s, s]; } catch(e) { [100, 100]; }";
+      lblLyr.property("Transform").property("Opacity").expression =
+        "try {\n" +
+        "    var _on = (thisComp.layer('Control').effect('High-Low Lines')('Checkbox') == 1);\n" +
+        "    _on ? easeOut(time, " + tLblStart.toFixed(3) + ", " + tLblEnd.toFixed(3) + ", 0, 100) : 0;\n" +
+        "} catch(e) { 0; }";
+
+      try {
+        var fillFx = lblLyr.property("Effects").addProperty("ADBE Fill");
+        fillFx.name = "HL Label Fill";
+        fillFx.property("Color").expression =
+          "try { thisComp.layer('Control').effect('" + colorEffectName + "')('Color'); } catch(e) { [1, 1, 1, 1]; }";
+      } catch (eF) {}
+
+      try { lblLyr.selected = false; } catch (selE2) {}
+    }
+
+    createRefLineAndLabel("High_Line", "High_Label", "HIGH  " + formatCurrency(maxVal, yDec), maxRatio, "High Color");
+    createRefLineAndLabel("Low_Line", "Low_Label", "LOW  " + formatCurrency(minVal, yDec), minRatio, "Low Color");
   }
 
   function buildLineChart(comp, data, duration, bounds) {
@@ -2159,6 +2357,16 @@ $.global.CSVTableVisualizer = (function () {
         ) {
           ensureIndicatorEffects(ctrl);
           fx = getEffectSafe(ctrl, effectName);
+        } else if (
+          !fx &&
+          (effectName === "High-Low Lines" ||
+            effectName === "High-Low Size" ||
+            effectName === "High-Low Dash" ||
+            effectName === "High Color" ||
+            effectName === "Low Color")
+        ) {
+          ensureHighLowEffects(ctrl);
+          fx = getEffectSafe(ctrl, effectName);
         } else if (!fx && effectName === "Tracking H-Line Size") {
           fx = ensureTrackingHLineSize(ctrl);
         } else if (!fx && effectName === "Tracking H-Line Color") {
@@ -2469,7 +2677,7 @@ $.global.CSVTableVisualizer = (function () {
 
           if (targets.title && lName === "Chart_Title") matchKind = "title";
           else if (targets.xLabel && lName.indexOf("XLabel_") === 0) matchKind = "xLabel";
-          else if (targets.yLabel && lName.indexOf("YLabel_") === 0) matchKind = "yLabel";
+          else if (targets.yLabel && (lName.indexOf("YLabel_") === 0 || lName === "High_Label" || lName === "Low_Label")) matchKind = lName.indexOf("YLabel_") === 0 ? "yLabel" : "hlLabel";
           else if (targets.valueIndikator && lName === "Value_Indikator") matchKind = "value";
 
           if (!matchKind) continue;
@@ -2583,6 +2791,52 @@ $.global.CSVTableVisualizer = (function () {
           try { app.endUndoGroup(); } catch (err2) {}
         }
         return stringifyJSON({ ok: false, message: "Gagal reset margin: " + e.message });
+      }
+    },
+
+    setHighLowLines: function (encodedPayload) {
+      var undoStarted = false;
+      try {
+        var params = decodePayload(encodedPayload);
+        var target = resolveTargetComp();
+        var actC = target.comp;
+        if (!actC) {
+          return stringifyJSON({
+            ok: false,
+            message: target.multiSelected
+              ? "Terpilih lebih dari 1 layer comp plugin. Pilih 1 layer saja."
+              : "Komposisi aktif / layer terpilih bukan hasil generate plugin."
+          });
+        }
+
+        if (!layerExists(actC, "High_Line") && !layerExists(actC, "Low_Line")) {
+          return stringifyJSON({
+            ok: false,
+            message: "Comp ini belum memiliki layer High/Low Lines. Klik Update atau Generate dahulu."
+          });
+        }
+
+        var enabled = !!params.enabled;
+        app.beginUndoGroup("CSVTableVisualizer: Toggle High/Low Lines");
+        undoStarted = true;
+
+        var ctrl = actC.layer("Control");
+        ensureHighLowEffects(ctrl);
+        getEffectSafe(ctrl, "High-Low Lines").property("Checkbox").setValue(enabled ? 1 : 0);
+
+        app.endUndoGroup();
+        undoStarted = false;
+
+        return stringifyJSON(
+          buildStateSnapshot({
+            message: enabled ? "High / Low Lines ditampilkan." : "High / Low Lines disembunyikan."
+          })
+        );
+      } catch (e) {
+        if (undoStarted) {
+          try { app.endUndoGroup(); } catch (err2) {}
+        }
+        return stringifyJSON({ ok: false, message: "Gagal mengubah High/Low Lines: " + e.message });
       }
     },
 
@@ -2765,6 +3019,19 @@ $.global.CSVTableVisualizer = (function () {
 
         if (!layerExists(comp, "Tracking_HLine") || meta.dimSig !== dimSig) {
           buildTrackingHLine(comp);
+        }
+
+        var hlMin = data[0].nilai;
+        var hlMax = data[0].nilai;
+        for (var hli = 1; hli < data.length; hli++) {
+          if (data[hli].nilai < hlMin) hlMin = data[hli].nilai;
+          if (data[hli].nilai > hlMax) hlMax = data[hli].nilai;
+        }
+        var hlSig = ySig + "|" + hlMin + "|" + hlMax + "|" + durAnim;
+        var hasHL = layerExists(comp, "High_Line") && layerExists(comp, "Low_Line");
+        if (!hasHL || meta.hlSig !== hlSig) {
+          buildHighLowLines(comp, data, bounds, durAnim);
+          meta.hlSig = hlSig;
         }
 
         meta.dimSig = dimSig;
@@ -3047,6 +3314,19 @@ $.global.CSVTableVisualizer = (function () {
 
         if (!layerExists(comp, "Tracking_HLine") || meta.dimSig !== dimSig) {
           buildTrackingHLine(comp);
+        }
+
+        var hlMin = data[0].nilai;
+        var hlMax = data[0].nilai;
+        for (var hli = 1; hli < data.length; hli++) {
+          if (data[hli].nilai < hlMin) hlMin = data[hli].nilai;
+          if (data[hli].nilai > hlMax) hlMax = data[hli].nilai;
+        }
+        var hlSig = ySig + "|" + hlMin + "|" + hlMax + "|" + durAnim;
+        var hasHL = layerExists(comp, "High_Line") && layerExists(comp, "Low_Line");
+        if (!hasHL || meta.hlSig !== hlSig) {
+          buildHighLowLines(comp, data, bounds, durAnim);
+          meta.hlSig = hlSig;
         }
 
         // Rebuild ALL existing stacked modes simultaneously so everything stays 100% synced

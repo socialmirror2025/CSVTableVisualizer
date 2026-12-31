@@ -115,6 +115,11 @@
     hLineStyleBox: document.getElementById("hLineStyleBox"),
     chkHLineDash: document.getElementById("chkHLineDash"),
 
+    chkHighLow: document.getElementById("chkHighLow"),
+    highLowStyleBox: document.getElementById("highLowStyleBox"),
+    chkHLDash: document.getElementById("chkHLDash"),
+    highLowEmptyHint: document.getElementById("highLowEmptyHint"),
+
     chkIndVisible: document.getElementById("chkIndVisible"),
     indStyleBody: document.getElementById("indStyleBody"),
     indEmptyHint: document.getElementById("indEmptyHint"),
@@ -152,6 +157,7 @@
     { key: "marginBottom", effect: "Margin Bottom", rng: "rngMarginBottom", num: "numMarginBottom" },
     { key: "yLabelTrackX", effect: "Y Label Track X", rng: "rngYTrackX", num: "numYTrackX" },
     { key: "trackingHLineSize", effect: "Tracking H-Line Size", rng: "rngHLineSize", num: "numHLineSize" },
+    { key: "highLowSize", effect: "High-Low Size", rng: "rngHLSize", num: "numHLSize" },
     { key: "indicatorSize", effect: "Indicator Size", rng: "rngIndSize", num: "numIndSize" },
     { key: "indicatorRadius", effect: "Indicator Radius", rng: "rngIndRadius", num: "numIndRadius" },
     { key: "indicatorBgOpacity", effect: "Indicator BG Opacity", rng: "rngIndOpacity", num: "numIndOpacity" }
@@ -163,6 +169,8 @@
     { key: "dotColor", effect: "Dot color", input: "ctrlDotColor", swatch: "swatchDotColor", hex: "hexDotColor" },
     { key: "bgColor", effect: "Background color", input: "ctrlBgColor", swatch: "swatchBgColor", hex: "hexBgColor" },
     { key: "trackingHLineColor", effect: "Tracking H-Line Color", input: "ctrlHLineColor", swatch: "swatchHLineColor", hex: "hexHLineColor" },
+    { key: "highColor", effect: "High Color", input: "ctrlHighColor", swatch: "swatchHighColor", hex: "hexHighColor" },
+    { key: "lowColor", effect: "Low Color", input: "ctrlLowColor", swatch: "swatchLowColor", hex: "hexLowColor" },
     { key: "indicatorTextColor", effect: "Indicator Text Color", input: "ctrlIndTextColor", swatch: "swatchIndTextColor", hex: "hexIndTextColor" },
     { key: "indicatorBgColor", effect: "Indicator BG Color", input: "ctrlIndBgColor", swatch: "swatchIndBgColor", hex: "hexIndBgColor" }
   ];
@@ -698,6 +706,33 @@
 
     // Sync Value Indikator style card
     updateIndicatorStyleUI(controls);
+
+    // Sync High / Low Lines card
+    updateHighLowUI(controls);
+  }
+
+  function updateHighLowUI(controls) {
+    var hasHL = !!(state.isPluginComp && controls && controls.hasHighLow);
+    var isOn = hasHL && !!controls.highLowVisible;
+
+    if (els.chkHighLow) {
+      els.chkHighLow.disabled = !hasHL;
+      els.chkHighLow.checked = isOn;
+    }
+    if (els.highLowEmptyHint) {
+      els.highLowEmptyHint.classList.toggle("hidden", hasHL);
+    }
+    if (els.highLowStyleBox) {
+      els.highLowStyleBox.classList.toggle("is-disabled", !isOn);
+    }
+    if (els.chkHLDash) {
+      els.chkHLDash.checked = controls ? controls.highLowDash !== false : true;
+      lastCommittedValues["High-Low Dash"] = els.chkHLDash.checked;
+    }
+    ["rngHLSize", "numHLSize", "ctrlHighColor", "ctrlLowColor", "chkHLDash"].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.disabled = !isOn;
+    });
   }
 
   function updateIndicatorStyleUI(controls) {
@@ -1878,6 +1913,30 @@
       els.chkIndFixedBg.addEventListener("change", function () {
         if (!state.isPluginComp) return;
         commitControlValue("Indicator Fixed BG", "checkbox", !!els.chkIndFixedBg.checked);
+      });
+    }
+
+    // High / Low Lines visibility & Dash toggle
+    if (els.chkHighLow) {
+      els.chkHighLow.addEventListener("change", function () {
+        if (!state.isPluginComp) return;
+        var enabled = !!els.chkHighLow.checked;
+        callHost("setHighLowLines", { enabled: enabled }).then(function (res) {
+          if (!res.ok) {
+            els.chkHighLow.checked = !enabled;
+            setStatus(res.message || "Gagal mengubah High/Low Lines.", "error");
+            return;
+          }
+          applyAppStateSnapshot(res);
+          setStatus(res.message, "idle");
+        });
+      });
+    }
+
+    if (els.chkHLDash) {
+      els.chkHLDash.addEventListener("change", function () {
+        if (!state.isPluginComp) return;
+        commitControlValue("High-Low Dash", "checkbox", !!els.chkHLDash.checked);
       });
     }
 

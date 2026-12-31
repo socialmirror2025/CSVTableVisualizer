@@ -755,6 +755,65 @@
               </div>
             </div>
           </section>
+
+          <!-- 7. High / Low Lines (Puncak Tertinggi & Lembah Terendah) -->
+          <section class="card" id="highLowCard">
+            <div class="section-head">
+              <span class="section-label">High / Low Lines</span>
+              <label class="switch" aria-label="Toggle High Low Lines" title="Tampilkan / sembunyikan garis puncak tertinggi & lembah terendah">
+                <input type="checkbox" id="chkHighLow" disabled />
+                <span class="switch-track"></span>
+              </label>
+            </div>
+
+            <div class="hline-style-box is-disabled" id="highLowStyleBox">
+              <div class="slider-row" data-effect="High-Low Size">
+                <div class="slider-top">
+                  <span class="slider-label">Ukuran Stroke</span>
+                  <div class="slider-val-box">
+                    <input type="text" class="slider-num" id="numHLSize" data-math="true" data-min="0.5" data-max="50" inputmode="decimal" autocomplete="off" value="1.5" disabled />
+                    <span class="slider-unit">px</span>
+                  </div>
+                </div>
+                <input type="range" class="slider-range" id="rngHLSize" min="0.5" max="15" step="0.5" value="1.5" disabled />
+              </div>
+
+              <div class="color-grid">
+                <label class="color-tile compact">
+                  <input type="color" id="ctrlHighColor" data-effect="High Color" value="#34d399" disabled />
+                  <span class="color-swatch" id="swatchHighColor"></span>
+                  <span class="color-meta">
+                    <span class="color-name">High</span>
+                    <span class="color-hex" id="hexHighColor">#34D399</span>
+                  </span>
+                </label>
+
+                <label class="color-tile compact">
+                  <input type="color" id="ctrlLowColor" data-effect="Low Color" value="#f87171" disabled />
+                  <span class="color-swatch" id="swatchLowColor"></span>
+                  <span class="color-meta">
+                    <span class="color-name">Low</span>
+                    <span class="color-hex" id="hexLowColor">#F87171</span>
+                  </span>
+                </label>
+              </div>
+
+              <div class="switch-row compact-switch">
+                <div class="switch-copy">
+                  <span class="switch-title">Garis Putus-Putus (Dash)</span>
+                  <span class="switch-sub">Matikan untuk garis lurus solid</span>
+                </div>
+                <label class="switch" aria-label="Toggle Dash High Low Lines">
+                  <input type="checkbox" id="chkHLDash" checked disabled />
+                  <span class="switch-track"></span>
+                </label>
+              </div>
+            </div>
+
+            <p class="ind-empty-hint hidden" id="highLowEmptyHint">
+              Klik Update di tab Generator untuk menambahkan layer High / Low pada comp lama.
+            </p>
+          </section>
         </div>
 
         <!-- 6. Font Layer Teks (Always accessible so user can sample font from any comp) -->
