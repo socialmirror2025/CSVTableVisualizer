@@ -58,7 +58,7 @@
         <section class="card">
           <div class="section-head">
             <span class="section-label">Sumber Data</span>
-            <span class="badge" id="csvBadge">CSV · Maks 24 baris</span>
+            <span class="badge" id="csvBadge">CSV · Fleksibel</span>
           </div>
 
           <!-- Empty Dropzone -->
@@ -110,7 +110,24 @@
               </div>
             </div>
 
-            <!-- Truncation notice -->
+            <!-- Flexible Row Limit selector (auto-shown when CSV has > 24 valid rows) -->
+            <div class="csv-col-row hidden" id="csvLimitRow">
+              <span class="csv-col-label">Batas Baris</span>
+              <div class="select-wrap compact">
+                <select id="csvMaxRows" aria-label="Pilih batas baris CSV">
+                  <option value="0" selected>Semua (Maks 1000)</option>
+                  <option value="24">24 baris</option>
+                  <option value="60">60 baris</option>
+                  <option value="120">120 baris</option>
+                  <option value="365">365 baris</option>
+                </select>
+                <svg class="select-arrow" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="6 9 12 15 18 9" />
+                </svg>
+              </div>
+            </div>
+
+            <!-- Auto-skip / Truncation notice -->
             <div class="notice-pill hidden" id="csvTruncateNotice"></div>
           </div>
         </section>

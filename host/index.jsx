@@ -6,7 +6,10 @@
 
 $.global.CSVTableVisualizer = (function () {
   var ROOT_FOLDER_NAME = "CSV Visualizer";
-  var MAX_ROWS = 24;
+  var HARD_MAX_ROWS = 1000;
+  var AUTO_SKIP_THRESHOLD = 24;
+  var MAX_AUTO_X_LABELS = 12;
+  var MAX_TRAIL_DOTS = 24;
 
   // ── ES3 STRING & JSON UTILITIES ──
   function trimStr(str) {
@@ -290,9 +293,50 @@ $.global.CSVTableVisualizer = (function () {
     return parseFloat(rawNilai);
   }
 
-  function parseCSV(text, requestedColIdx) {
+  // Compute evenly spaced indices with first & last always included and end-collision guard
+  function computeSampleIndices(totalCount, maxItems) {
+    var indices = [];
+    if (totalCount <= 0) return indices;
+    if (totalCount <= maxItems) {
+      for (var i = 0; i < totalCount; i++) indices.push(i);
+      return indices;
+    }
+
+    var step = Math.ceil((totalCount - 1) / Math.max(1, maxItems - 1));
+    for (var idx = 0; idx < totalCount - 1; idx += step) {
+      indices.push(idx);
+    }
+
+    var lastIdx = totalCount - 1;
+    if (indices.length > 0) {
+      var prev = indices[indices.length - 1];
+      // Prevent crowding right before the final label
+      if (lastIdx - prev < step * 0.55) {
+        indices[indices.length - 1] = lastIdx;
+      } else {
+        indices.push(lastIdx);
+      }
+    } else {
+      indices.push(lastIdx);
+    }
+    return indices;
+  }
+
+  function resolveEffectiveMaxRows(requestedMax) {
+    if (requestedMax === undefined || requestedMax === null || requestedMax === "") {
+      return HARD_MAX_ROWS;
+    }
+    var n = parseInt(requestedMax, 10);
+    if (isNaN(n) || n <= 0) return HARD_MAX_ROWS;
+    return Math.max(2, Math.min(HARD_MAX_ROWS, n));
+  }
+
+  function parseCSV(text, requestedColIdx, requestedMaxRows) {
     if (!text) {
-      return { data: [], headers: [], valueColIndex: 1, totalRows: 0, truncated: false };
+      return {
+        data: [], headers: [], valueColIndex: 1,
+        totalRows: 0, maxRows: HARD_MAX_ROWS, truncated: false, autoSkipCount: 0
+      };
     }
 
     text = String(text).replace(/^\uFEFF/, "");
@@ -307,7 +351,10 @@ $.global.CSVTableVisualizer = (function () {
       }
     }
     if (headerIdx === -1) {
-      return { data: [], headers: [], valueColIndex: 1, totalRows: 0, truncated: false };
+      return {
+        data: [], headers: [], valueColIndex: 1,
+        totalRows: 0, maxRows: HARD_MAX_ROWS, truncated: false, autoSkipCount: 0
+      };
     }
 
     var headerLine = trimStr(lines[headerIdx]);
@@ -323,6 +370,7 @@ $.global.CSVTableVisualizer = (function () {
     if (isNaN(valCol) || valCol < 1) valCol = 1;
     if (headerCount > 1 && valCol >= headerCount) valCol = 1;
 
+    var effectiveMax = resolveEffectiveMaxRows(requestedMaxRows);
     var data = [];
     var totalValid = 0;
 
@@ -336,8 +384,6 @@ $.global.CSVTableVisualizer = (function () {
       var tanggal = trimStr(cols[0]);
       var rawValStr = "";
 
-      // If header has <= 2 cols but data split into > 2 cols (unquoted comma in number), join them.
-      // Otherwise (real multi-column CSV like Date,Close,Open,High,Low), pick the chosen column only.
       if (headerCount <= 2 && cols.length > 2) {
         rawValStr = cols.slice(1).join(delimiter);
       } else {
@@ -347,18 +393,26 @@ $.global.CSVTableVisualizer = (function () {
       var nilai = parseNumericString(rawValStr);
       if (!isNaN(nilai)) {
         totalValid++;
-        if (data.length < MAX_ROWS) {
+        if (data.length < effectiveMax) {
           data.push({ tanggal: tanggal, nilai: nilai });
         }
       }
     }
+
+    var xIndices =
+      data.length > AUTO_SKIP_THRESHOLD
+        ? computeSampleIndices(data.length, MAX_AUTO_X_LABELS)
+        : computeSampleIndices(data.length, data.length);
 
     return {
       data: data,
       headers: headers,
       valueColIndex: valCol,
       totalRows: totalValid,
-      truncated: totalValid > MAX_ROWS
+      maxRows: effectiveMax,
+      truncated: totalValid > data.length,
+      autoSkipActive: data.length > AUTO_SKIP_THRESHOLD,
+      xLabelCount: xIndices.length
     };
   }
 
@@ -1091,7 +1145,7 @@ $.global.CSVTableVisualizer = (function () {
   }
 
   function buildXAxisLabels(comp, data) {
-    // Always rebuild so new CSV labels/row count/resolution stay 100% synced
+    // Always rebuild when called; auto-skips X labels cleanly when data.length > 24
     removeLayersWithPrefix(comp, "XLabel_");
     removeLayersWithPrefix(comp, "Grid_VLine_");
     removeLayersWithPrefix(comp, "XLabel_Group_Marker");
@@ -1100,9 +1154,17 @@ $.global.CSVTableVisualizer = (function () {
     marker.enabled = false;
 
     var m = getLayoutMetrics(comp);
-    var harusRotasi = data.length > 12 || (m.chartW / Math.max(1, data.length - 1)) < 70;
+    var pickedIndices =
+      data.length > AUTO_SKIP_THRESHOLD
+        ? computeSampleIndices(data.length, MAX_AUTO_X_LABELS)
+        : computeSampleIndices(data.length, data.length);
 
-    for (var i = 0; i < data.length; i++) {
+    var harusRotasi =
+      pickedIndices.length > 12 ||
+      (m.chartW / Math.max(1, pickedIndices.length - 1)) < 75;
+
+    for (var p = 0; p < pickedIndices.length; p++) {
+      var i = pickedIndices[p];
       var frac = i / Math.max(1, data.length - 1);
       var x = m.xStartAbs + frac * m.chartW;
 
@@ -1522,7 +1584,14 @@ $.global.CSVTableVisualizer = (function () {
       "}";
     posProp.expression = exprCode;
 
-    for (var i = 0; i < data.length; i++) {
+    // Auto-sample trail dots for dense datasets (>48 rows) so AE timeline stays snappy
+    var trailIndices =
+      data.length > 48
+        ? computeSampleIndices(data.length, MAX_TRAIL_DOTS)
+        : computeSampleIndices(data.length, data.length);
+
+    for (var ti = 0; ti < trailIndices.length; ti++) {
+      var i = trailIndices[ti];
       var frac = i / Math.max(1, data.length - 1);
       var yRatio = (data[i].nilai - bounds.min) / bounds.range;
       var x = m.xStartAbs + frac * m.chartW;
@@ -1946,8 +2015,8 @@ $.global.CSVTableVisualizer = (function () {
     return comps;
   }
 
-  function buildCSVSummary(filePath, fileName, rawText, valueColIndex) {
-    var parsed = parseCSV(rawText, valueColIndex);
+  function buildCSVSummary(filePath, fileName, rawText, valueColIndex, maxRows) {
+    var parsed = parseCSV(rawText, valueColIndex, maxRows);
     var data = parsed.data;
     var minV = null;
     var maxV = null;
@@ -1957,6 +2026,15 @@ $.global.CSVTableVisualizer = (function () {
       minV = Math.min.apply(null, vals);
       maxV = Math.max.apply(null, vals);
     }
+    // Downsample sparkline preview points cleanly to max 80 points so JSON payload stays tiny
+    var previewData = data;
+    if (data.length > 80) {
+      var pIdx = computeSampleIndices(data.length, 80);
+      previewData = [];
+      for (var pi = 0; pi < pIdx.length; pi++) {
+        previewData.push(data[pIdx[pi]]);
+      }
+    }
     return {
       ok: true,
       path: filePath,
@@ -1965,10 +2043,14 @@ $.global.CSVTableVisualizer = (function () {
       valueColIndex: parsed.valueColIndex,
       rowCount: data.length,
       totalRows: parsed.totalRows,
+      maxRows: parsed.maxRows,
       truncated: parsed.truncated,
+      autoSkipActive: parsed.autoSkipActive,
+      xLabelCount: parsed.xLabelCount,
       min: minV,
       max: maxV,
-      data: data
+      lastValue: data.length > 0 ? data[data.length - 1].nilai : null,
+      data: previewData
     };
   }
 
@@ -1976,8 +2058,9 @@ $.global.CSVTableVisualizer = (function () {
   // PUBLIC CEP API
   // ============================================================
   return {
-    browseCSV: function () {
+    browseCSV: function (encodedPayload) {
       try {
+        var params = encodedPayload ? decodePayload(encodedPayload) : {};
         var f = File.openDialog("Pilih file CSV", "CSV:*.csv");
         if (!f) {
           return stringifyJSON({ ok: false, cancelled: true });
@@ -1986,7 +2069,7 @@ $.global.CSVTableVisualizer = (function () {
         f.open("r");
         var rawText = f.read();
         f.close();
-        return stringifyJSON(buildCSVSummary(f.fsName, decodeURI(f.name), rawText, 1));
+        return stringifyJSON(buildCSVSummary(f.fsName, decodeURI(f.name), rawText, 1, params.maxRows));
       } catch (e) {
         return stringifyJSON({ ok: false, message: "Gagal membaca CSV: " + e.message });
       }
@@ -2004,7 +2087,7 @@ $.global.CSVTableVisualizer = (function () {
         var rawText = f.read();
         f.close();
         return stringifyJSON(
-          buildCSVSummary(f.fsName, decodeURI(f.name), rawText, params.valueColIndex)
+          buildCSVSummary(f.fsName, decodeURI(f.name), rawText, params.valueColIndex, params.maxRows)
         );
       } catch (e) {
         return stringifyJSON({ ok: false, message: "Gagal memproses CSV: " + e.message });
@@ -2573,7 +2656,7 @@ $.global.CSVTableVisualizer = (function () {
           return stringifyJSON({ ok: false, message: "File CSV tidak ditemukan." });
         }
 
-        var parsed = parseCSV(rawText, params.valueColIndex);
+        var parsed = parseCSV(rawText, params.valueColIndex, params.maxRows);
         var data = parsed.data;
         if (data.length < 2) {
           return stringifyJSON({
@@ -2633,9 +2716,13 @@ $.global.CSVTableVisualizer = (function () {
         var meta = readBuildMeta(ctrlLayer);
 
         var dimSig = comp.width + "x" + comp.height;
+        var xIdxForSig =
+          data.length > AUTO_SKIP_THRESHOLD
+            ? computeSampleIndices(data.length, MAX_AUTO_X_LABELS)
+            : computeSampleIndices(data.length, data.length);
         var xLabelNames = [];
-        for (var xi = 0; xi < data.length; xi++) {
-          xLabelNames.push(data[xi].tanggal);
+        for (var xi = 0; xi < xIdxForSig.length; xi++) {
+          xLabelNames.push(xIdxForSig[xi] + ":" + data[xIdxForSig[xi]].tanggal);
         }
         var xSig = dimSig + "|" + data.length + "|" + xLabelNames.join("|");
         var ySig = dimSig + "|" + bounds.min + "|" + bounds.max + "|" + bounds.gridRows;
@@ -2735,7 +2822,7 @@ $.global.CSVTableVisualizer = (function () {
           return stringifyJSON({ ok: false, message: "File CSV tidak ditemukan." });
         }
 
-        var parsed = parseCSV(rawText, params.valueColIndex);
+        var parsed = parseCSV(rawText, params.valueColIndex, params.maxRows);
         var data = parsed.data;
         if (data.length < 2) {
           return stringifyJSON({ ok: false, message: "Data CSV terlalu sedikit." });

@@ -450,6 +450,12 @@ body {
   line-height: 1.35;
 }
 
+.notice-pill.info {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+}
+
 /* ── Mode Selector ── */
 .mode-grid {
   display: grid;

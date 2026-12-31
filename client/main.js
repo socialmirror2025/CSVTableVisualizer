@@ -11,7 +11,9 @@
     csvFileName: "",
     csvHeaders: [],
     valueColIndex: 1,
+    maxRows: 0,
     csvData: [],
+    csvLastValue: null,
     mode: "line",
     decimals: 2,
     activeCompName: "",
@@ -57,6 +59,8 @@
     sparkLine: document.getElementById("sparkLine"),
     csvColRow: document.getElementById("csvColRow"),
     csvColSelect: document.getElementById("csvColSelect"),
+    csvLimitRow: document.getElementById("csvLimitRow"),
+    csvMaxRows: document.getElementById("csvMaxRows"),
     csvTruncateNotice: document.getElementById("csvTruncateNotice"),
 
     modeButtons: document.querySelectorAll(".mode-item"),
@@ -490,7 +494,10 @@
   }
 
   function updateIndicatorPreview() {
-    var sampleVal = state.csvData.length > 0 ? state.csvData[state.csvData.length - 1].nilai : 1250;
+    var sampleVal =
+      state.csvLastValue !== null && state.csvLastValue !== undefined
+        ? state.csvLastValue
+        : (state.csvData.length > 0 ? state.csvData[state.csvData.length - 1].nilai : 1250);
     var formatted =
       (els.valPrefix.value || "") +
       formatNumberID(sampleVal, state.decimals) +
@@ -810,6 +817,13 @@
     state.csvHeaders = summary.headers || [];
     state.valueColIndex = summary.valueColIndex || 1;
     state.csvData = summary.data || [];
+    state.csvLastValue =
+      summary.lastValue !== undefined && summary.lastValue !== null
+        ? summary.lastValue
+        : (state.csvData.length > 0 ? state.csvData[state.csvData.length - 1].nilai : null);
+
+    var rowCount = summary.rowCount !== undefined ? summary.rowCount : state.csvData.length;
+    var totalRows = summary.totalRows !== undefined ? summary.totalRows : rowCount;
 
     els.csvDropzone.classList.add("hidden");
     els.csvLoaded.classList.remove("hidden");
@@ -819,16 +833,32 @@
 
     renderColumnSelector(state.csvHeaders, state.valueColIndex);
 
+    // Show flexible row limit selector automatically when CSV has > 24 valid rows
+    if (els.csvLimitRow) {
+      els.csvLimitRow.classList.toggle("hidden", totalRows <= 24);
+    }
+
     if (summary.truncated) {
+      els.csvTruncateNotice.classList.remove("info");
       els.csvTruncateNotice.textContent =
-        "Menampilkan 24 dari " + summary.totalRows + " baris pertama (batas maks 24 titik).";
+        "Menampilkan " +
+        rowCount +
+        " dari " +
+        totalRows +
+        " baris" +
+        (summary.autoSkipActive ? " · Auto-skip " + summary.xLabelCount + " label X." : ".");
+      els.csvTruncateNotice.classList.remove("hidden");
+    } else if (summary.autoSkipActive) {
+      els.csvTruncateNotice.classList.add("info");
+      els.csvTruncateNotice.textContent =
+        rowCount + " titik data · Auto-skip menampilkan " + summary.xLabelCount + " label X rapi.";
       els.csvTruncateNotice.classList.remove("hidden");
     } else {
       els.csvTruncateNotice.classList.add("hidden");
     }
 
-    if (state.csvData.length > 0) {
-      els.csvBadge.textContent = state.csvData.length + " baris";
+    if (rowCount > 0) {
+      els.csvBadge.textContent = rowCount + " baris";
       els.csvFileMeta.textContent =
         "Min " + formatNumberID(summary.min, 0) + "  ·  Max " + formatNumberID(summary.max, 0);
 
@@ -841,7 +871,7 @@
       updateIndicatorPreview();
       els.btnValueIndikator.disabled = false;
       setStatus(
-        "CSV dimuat: " + state.csvFileName + " (" + state.csvData.length + " baris · Skala Auto).",
+        "CSV dimuat: " + state.csvFileName + " (" + rowCount + " baris · Skala Auto).",
         "success"
       );
     } else {
@@ -876,7 +906,21 @@
     return cols;
   }
 
-  function parseCSVClient(text, requestedColIdx) {
+  function computeClientXLabelCount(n) {
+    if (n <= 24) return n;
+    var step = Math.ceil((n - 1) / 11);
+    var arr = [];
+    for (var idx = 0; idx < n - 1; idx += step) arr.push(idx);
+    var lastIdx = n - 1;
+    if (arr.length > 0 && lastIdx - arr[arr.length - 1] < step * 0.55) {
+      arr[arr.length - 1] = lastIdx;
+    } else {
+      arr.push(lastIdx);
+    }
+    return arr.length;
+  }
+
+  function parseCSVClient(text, requestedColIdx, requestedMaxRows) {
     var clean = String(text || "").replace(/^\uFEFF/, "");
     var lines = clean.split(/\r?\n/);
 
@@ -888,7 +932,10 @@
       }
     }
     if (headerIdx === -1) {
-      return { data: [], headers: [], valueColIndex: 1, totalRows: 0, truncated: false };
+      return {
+        data: [], headers: [], valueColIndex: 1,
+        totalRows: 0, truncated: false, autoSkipActive: false, xLabelCount: 0
+      };
     }
 
     var headerLine = lines[headerIdx].trim();
@@ -900,6 +947,10 @@
     var headerCount = headers.length;
     var valCol = parseInt(requestedColIdx, 10);
     if (isNaN(valCol) || valCol < 1 || valCol >= headerCount) valCol = 1;
+
+    var maxLimit = parseInt(requestedMaxRows, 10);
+    if (isNaN(maxLimit) || maxLimit <= 0) maxLimit = 1000;
+    else maxLimit = Math.max(2, Math.min(1000, maxLimit));
 
     var data = [];
     var totalValid = 0;
@@ -941,7 +992,7 @@
       var nilai = parseFloat(rawNilai);
       if (!isNaN(nilai)) {
         totalValid++;
-        if (data.length < 24) data.push({ tanggal: tanggal, nilai: nilai });
+        if (data.length < maxLimit) data.push({ tanggal: tanggal, nilai: nilai });
       }
     }
 
@@ -950,7 +1001,9 @@
       headers: headers,
       valueColIndex: valCol,
       totalRows: totalValid,
-      truncated: totalValid > 24
+      truncated: totalValid > data.length,
+      autoSkipActive: data.length > 24,
+      xLabelCount: computeClientXLabelCount(data.length)
     };
   }
 
@@ -1173,7 +1226,7 @@
   // ── Actions ──
   async function browseCSV() {
     setStatus("Membuka dialog file CSV...", "working");
-    var res = await callHost("browseCSV");
+    var res = await callHost("browseCSV", { maxRows: state.maxRows });
     if (res.cancelled) {
       setStatus("Pemilihan file dibatalkan.", "idle");
       return;
@@ -1186,14 +1239,12 @@
     applyLoadedCSV(res, false);
   }
 
-  async function handleColumnChange() {
-    var nextCol = parseInt(els.csvColSelect.value, 10) || 1;
-    state.valueColIndex = nextCol;
-
+  async function reinspectCurrentCSV() {
     if (state.csvPath && csInterface.isInCEP()) {
       var res = await callHost("inspectCSV", {
         path: state.csvPath,
-        valueColIndex: nextCol
+        valueColIndex: state.valueColIndex,
+        maxRows: state.maxRows
       });
       if (res.ok) {
         applyLoadedCSV(res, false);
@@ -1202,7 +1253,7 @@
     }
 
     if (state.csvContent) {
-      var parsed = parseCSVClient(state.csvContent, nextCol);
+      var parsed = parseCSVClient(state.csvContent, state.valueColIndex, state.maxRows);
       var vals = parsed.data.map(function (d) { return d.nilai; });
       applyLoadedCSV(
         {
@@ -1214,13 +1265,26 @@
           rowCount: parsed.data.length,
           totalRows: parsed.totalRows,
           truncated: parsed.truncated,
+          autoSkipActive: parsed.autoSkipActive,
+          xLabelCount: parsed.xLabelCount,
           min: vals.length ? Math.min.apply(null, vals) : 0,
           max: vals.length ? Math.max.apply(null, vals) : 0,
+          lastValue: vals.length ? vals[vals.length - 1] : null,
           data: parsed.data
         },
         false
       );
     }
+  }
+
+  async function handleColumnChange() {
+    state.valueColIndex = parseInt(els.csvColSelect.value, 10) || 1;
+    await reinspectCurrentCSV();
+  }
+
+  async function handleMaxRowsChange() {
+    state.maxRows = parseInt(els.csvMaxRows.value, 10) || 0;
+    await reinspectCurrentCSV();
   }
 
   async function handleDroppedFile(file) {
@@ -1232,7 +1296,11 @@
 
     if (file.path && csInterface.isInCEP()) {
       setStatus("Membaca " + file.name + "...", "working");
-      var res = await callHost("inspectCSV", { path: file.path, valueColIndex: 1 });
+      var res = await callHost("inspectCSV", {
+        path: file.path,
+        valueColIndex: 1,
+        maxRows: state.maxRows
+      });
       if (res.ok) {
         state.csvContent = "";
         applyLoadedCSV(res, false);
@@ -1243,7 +1311,7 @@
     var reader = new FileReader();
     reader.onload = function (ev) {
       var rawText = String(ev.target.result || "");
-      var parsed = parseCSVClient(rawText, 1);
+      var parsed = parseCSVClient(rawText, 1, state.maxRows);
       var vals = parsed.data.map(function (d) { return d.nilai; });
       applyLoadedCSV(
         {
@@ -1255,8 +1323,11 @@
           rowCount: parsed.data.length,
           totalRows: parsed.totalRows,
           truncated: parsed.truncated,
+          autoSkipActive: parsed.autoSkipActive,
+          xLabelCount: parsed.xLabelCount,
           min: vals.length ? Math.min.apply(null, vals) : 0,
           max: vals.length ? Math.max.apply(null, vals) : 0,
+          lastValue: vals.length ? vals[vals.length - 1] : null,
           data: parsed.data
         },
         false
@@ -1297,6 +1368,7 @@
       csvPath: state.csvPath,
       csvContent: state.csvPath ? "" : state.csvContent,
       valueColIndex: state.valueColIndex,
+      maxRows: state.maxRows,
       compName: els.compName.value.trim() || "Visualisasi_Data",
       chartTitle: els.chartTitle.value.trim() || "Estimasi Trafik Data Seluler Indonesia",
       minY: els.minY.value.trim(),
@@ -1361,6 +1433,7 @@
       csvPath: state.csvPath,
       csvContent: state.csvPath ? "" : state.csvContent,
       valueColIndex: state.valueColIndex,
+      maxRows: state.maxRows,
       compName: els.compName.value.trim() || "Visualisasi_Data",
       durAnim: els.durAnim.value,
       prefix: els.valPrefix.value,
@@ -1748,6 +1821,9 @@
     });
     els.btnChangeCsv.addEventListener("click", browseCSV);
     els.csvColSelect.addEventListener("change", handleColumnChange);
+    if (els.csvMaxRows) {
+      els.csvMaxRows.addEventListener("change", handleMaxRowsChange);
+    }
 
     // Drag & Drop CSV
     [els.csvDropzone, els.csvLoaded].forEach(function (zone) {

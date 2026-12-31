@@ -7,7 +7,7 @@ Plugin **Adobe After Effects CEP** bertampilan modern, elegan, dan minimalis unt
 ## Fitur Utama
 
 ### Tab `Generator` — Pembuatan Grafik
-- **Sumber Data CSV**: Mendukung klik *Browse* maupun **Drag & Drop** file `.csv`, deteksi otomatis pemisah koma (`,`) dan titik koma (`;`), dukungan format angka Indonesia & US, **pemilih kolom nilai otomatis** untuk CSV multi-kolom (misal ekspor Yahoo Finance/Investing), **preview sparkline SVG** langsung di panel, serta notifikasi otomatis jika file melebihi batas 24 baris.
+- **Sumber Data CSV**: Mendukung klik *Browse* maupun **Drag & Drop** file `.csv`, deteksi otomatis pemisah koma (`,`) dan titik koma (`;`), dukungan format angka Indonesia & US, **pemilih kolom nilai otomatis** untuk CSV multi-kolom (misal ekspor Yahoo Finance/Investing), **batas baris fleksibel** (`24`, `60`, `120`, `365`, hingga `Semua` maks `1.000` baris) dengan **Auto-Skip Label X** otomatis agar data harian tetap rapi dan ringan, serta **preview sparkline SVG** langsung di panel.
 - **3 Mode Visualisasi (*Stackable*)**:
   - **Line Draw** — Animasi garis dengan `Trim Paths` dan easing halus.
   - **Bar Chart** — Animasi batang bertahap dengan tinggi proporsional.
@@ -40,7 +40,7 @@ Plugin **Adobe After Effects CEP** bertampilan modern, elegan, dan minimalis unt
 
 ## Format CSV yang Direkomendasikan
 
-Gunakan 1 baris header di paling atas dan maksimal 24 baris data (cocok untuk data bulanan 2 tahun, misal Jan 2024 – Des 2025):
+Gunakan 1 baris header di paling atas. Mendukung dataset kecil (misal 12–24 bulan) maupun dataset harian panjang hingga 1.000 baris (dengan *Auto-Skip Label X* otomatis saat > 24 baris):
 
 ```csv
 Bulan,Kurs
