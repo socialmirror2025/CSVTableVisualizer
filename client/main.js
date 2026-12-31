@@ -962,6 +962,76 @@
     els.csvColRow.classList.remove("hidden");
   }
 
+  function cleanNiceFloat(v) {
+    if (!isFinite(v) || Math.abs(v) < 1e-12) return 0;
+    return Number(v.toPrecision(12));
+  }
+
+  function computeNiceBounds(rawMin, rawMax, intervals) {
+    var k = intervals || 4;
+    var lo = Number(rawMin);
+    var hi = Number(rawMax);
+    if (!isFinite(lo) || !isFinite(hi)) return { min: null, max: null };
+    if (lo > hi) {
+      var tmp = lo;
+      lo = hi;
+      hi = tmp;
+    }
+
+    var rawRange = hi - lo;
+    if (rawRange === 0) {
+      if (lo === 0) return { min: 0, max: 100 };
+      rawRange = Math.abs(lo) * 0.2;
+      lo = lo >= 0 ? Math.max(0, lo - rawRange / 2) : lo - rawRange / 2;
+      hi = hi + rawRange / 2;
+      rawRange = hi - lo;
+    }
+
+    var pad = rawRange * 0.045;
+    var minTarget = lo - pad;
+    var maxTarget = hi + pad;
+    if (lo >= 0 && minTarget < 0) minTarget = 0;
+    if (hi <= 0 && maxTarget > 0) maxTarget = 0;
+
+    var roughUnit = rawRange / 20;
+    var mag = Math.pow(10, Math.floor(Math.log(roughUnit) / Math.LN10));
+    var norm = roughUnit / mag;
+    var niceNorm = 10;
+    if (norm <= 1) niceNorm = 1;
+    else if (norm <= 2) niceNorm = 2;
+    else if (norm <= 2.5) niceNorm = 2.5;
+    else if (norm <= 5) niceNorm = 5;
+    var unit = cleanNiceFloat(niceNorm * mag);
+
+    var loUnits = Math.floor(minTarget / unit + 1e-9);
+    var hiUnits = Math.ceil(maxTarget / unit - 1e-9);
+    if (lo >= 0 && loUnits < 0) loUnits = 0;
+    if (hi <= 0 && hiUnits > 0) hiUnits = 0;
+    if (hiUnits <= loUnits) hiUnits = loUnits + k;
+
+    var spanDiv = (niceNorm === 2 || niceNorm === 10) ? 2 : k;
+    var rem = (hiUnits - loUnits) % spanDiv;
+    if (rem !== 0) {
+      var need = spanDiv - rem;
+      for (var s = 0; s < need; s++) {
+        var botSlack = lo - loUnits * unit;
+        var topSlack = hiUnits * unit - hi;
+        var canGoDown = !(lo >= 0 && loUnits <= 0);
+        var canGoUp = !(hi <= 0 && hiUnits >= 0);
+        if (canGoDown && (!canGoUp || botSlack <= topSlack)) {
+          loUnits--;
+        } else {
+          hiUnits++;
+        }
+      }
+    }
+
+    return {
+      min: cleanNiceFloat(loUnits * unit),
+      max: cleanNiceFloat(hiUnits * unit)
+    };
+  }
+
   function applyLoadedCSV(summary, keepManualRange, updateTitleFromFile) {
     var prevFileKey = (state.csvPath || "") + "|" + (state.csvFileName || "");
     state.csvPath = summary.path !== undefined ? summary.path : state.csvPath;
@@ -1024,14 +1094,9 @@
         "Min " + formatNumberID(summary.min, 0) + "  ·  Max " + formatNumberID(summary.max, 0);
 
       if (!keepManualRange) {
-        var minStr =
-          summary.min !== null && summary.min !== undefined && !isNaN(summary.min)
-            ? String(Math.round(Number(summary.min) * 10000) / 10000)
-            : "";
-        var maxStr =
-          summary.max !== null && summary.max !== undefined && !isNaN(summary.max)
-            ? String(Math.round(Number(summary.max) * 10000) / 10000)
-            : "";
+        var niceBounds = computeNiceBounds(summary.min, summary.max, 4);
+        var minStr = niceBounds.min !== null ? String(niceBounds.min) : "";
+        var maxStr = niceBounds.max !== null ? String(niceBounds.max) : "";
         els.minY.value = minStr;
         els.minY.dataset.lastValid = minStr;
         els.maxY.value = maxStr;
