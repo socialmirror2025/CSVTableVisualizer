@@ -443,6 +443,29 @@ $.global.CSVTableVisualizer = (function () {
     return false;
   }
 
+  function hasLayerWithPrefix(comp, prefix) {
+    for (var i = 1; i <= comp.numLayers; i++) {
+      if (comp.layer(i).name.indexOf(prefix) === 0) return true;
+    }
+    return false;
+  }
+
+  function readBuildMeta(ctrlLayer) {
+    try {
+      if (ctrlLayer && ctrlLayer.comment && ctrlLayer.comment.indexOf("{") === 0) {
+        var parsed = parseJSON(ctrlLayer.comment);
+        if (parsed && typeof parsed === "object") return parsed;
+      }
+    } catch (e) {}
+    return {};
+  }
+
+  function writeBuildMeta(ctrlLayer, meta) {
+    try {
+      if (ctrlLayer) ctrlLayer.comment = stringifyJSON(meta);
+    } catch (e) {}
+  }
+
   function removeLayersWithPrefix(comp, prefix) {
     for (var i = comp.numLayers; i >= 1; i--) {
       if (comp.layer(i).name.indexOf(prefix) === 0) {
@@ -1883,14 +1906,44 @@ $.global.CSVTableVisualizer = (function () {
         var slotW = m.chartW / (data.length - 1);
         var defaultBarW = Math.max(2, slotW * 0.4);
 
-        getOrCreateControlLayer(comp, defaultBarW);
+        var ctrlLayer = getOrCreateControlLayer(comp, defaultBarW);
+        var meta = readBuildMeta(ctrlLayer);
+
+        var dimSig = comp.width + "x" + comp.height;
+        var xLabelNames = [];
+        for (var xi = 0; xi < data.length; xi++) {
+          xLabelNames.push(data[xi].tanggal);
+        }
+        var xSig = dimSig + "|" + data.length + "|" + xLabelNames.join("|");
+        var ySig = dimSig + "|" + bounds.min + "|" + bounds.max + "|" + bounds.gridRows;
+
         addBackground(comp);
         addChartTitle(comp, chartTitle);
 
-        buildXAxisLabels(comp, data);
-        buildYAxisLabelsAndGrid(comp, bounds);
-        buildBaseline(comp);
-        buildTrackingHLine(comp);
+        // Smart Signature Caching:
+        // Only rebuild X/Y labels, grids, Baseline, and Tracking_HLine when missing or when data/bounds/dimensions actually changed.
+        var hasXAxis = hasLayerWithPrefix(comp, "XLabel_") && hasLayerWithPrefix(comp, "Grid_VLine_");
+        if (!hasXAxis || meta.xSig !== xSig) {
+          buildXAxisLabels(comp, data);
+          meta.xSig = xSig;
+        }
+
+        var hasYAxis = hasLayerWithPrefix(comp, "YLabel_") && hasLayerWithPrefix(comp, "Grid_Line_");
+        if (!hasYAxis || meta.ySig !== ySig) {
+          buildYAxisLabelsAndGrid(comp, bounds);
+          meta.ySig = ySig;
+        }
+
+        if (!layerExists(comp, "Baseline") || meta.dimSig !== dimSig) {
+          buildBaseline(comp);
+        }
+
+        if (!layerExists(comp, "Tracking_HLine") || meta.dimSig !== dimSig) {
+          buildTrackingHLine(comp);
+        }
+
+        meta.dimSig = dimSig;
+        writeBuildMeta(ctrlLayer, meta);
 
         var msg = "";
         if (mode === "line") {
