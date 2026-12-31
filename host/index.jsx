@@ -758,7 +758,7 @@ $.global.CSVTableVisualizer = (function () {
         }
         if (dotPos && dotPos.length >= 2 && !isNaN(dotPos[0])) {
           var dx = 0;
-          if (layerExists(comp, "Chart_Mover")) {
+          if (layerExists(comp, "Line_Chart") && layerExists(comp, "Chart_Mover")) {
             try {
               var mPos = comp.layer("Chart_Mover").property("Transform").property("Position").valueAtTime(t, false);
               if (mPos && !isNaN(mPos[0])) dx = mPos[0];
@@ -1138,7 +1138,7 @@ $.global.CSVTableVisualizer = (function () {
     );
   }
 
-  function buildCalloutLayers(comp, data, bounds, idxA, idxB, calloutText, isPositive, duration, style) {
+  function buildCalloutLayers(comp, data, bounds, idxA, idxB, calloutText, isPositive, duration, style, format) {
     var rawStyle = String(style || "u");
     var useStyle = (rawStyle === "l" || rawStyle === "l-top" || rawStyle === "l-bottom") ? "l" : "u";
     var forcedSide = null;
@@ -1236,6 +1236,7 @@ $.global.CSVTableVisualizer = (function () {
       labelA: data[idxA].tanggal,
       labelB: data[idxB].tanggal,
       text: calloutText,
+      format: format || "both",
       style: useStyle,
       isPositive: isPositive,
       side: placement.side,
@@ -2926,6 +2927,201 @@ $.global.CSVTableVisualizer = (function () {
     pruneOrphanedCallouts(comp, data.length);
   }
 
+  function refreshExistingCallouts(comp, data, bounds, durAnim, meta) {
+    if (!comp || !data || !bounds || data.length < 2) return;
+    pruneOrphanedCallouts(comp, data.length);
+
+    var calloutEntries = [];
+    for (var i = 1; i <= comp.numLayers; i++) {
+      var lyr = comp.layer(i);
+      var m = /^Callout_(\d+)_Line$/.exec(lyr.name);
+      if (!m) continue;
+      calloutEntries.push({ id: parseInt(m[1], 10), lineLyr: lyr });
+    }
+    if (calloutEntries.length === 0) return;
+    calloutEntries.sort(function (a, b) { return a.id - b.id; });
+
+    var tStart = (typeof durAnim === "number" && !isNaN(durAnim) && durAnim >= 0) ? durAnim : 4;
+    var tRingEnd = tStart + 0.35;
+    var tLineEnd = tStart + 0.65;
+    var tLblStart = tStart + 0.25;
+    var tLblEnd = tStart + 0.70;
+
+    for (var c = 0; c < calloutEntries.length; c++) {
+      var idNum = calloutEntries[c].id;
+      var lineLyr = calloutEntries[c].lineLyr;
+      var cm = {};
+      try {
+        if (lineLyr.comment && lineLyr.comment.indexOf("{") === 0) {
+          cm = parseJSON(lineLyr.comment) || {};
+        }
+      } catch (eC) {}
+
+      var idxA = parseInt(cm.idxA, 10);
+      var idxB = parseInt(cm.idxB, 10);
+      if (isNaN(idxA) || isNaN(idxB) || idxA < 0 || idxB >= data.length || idxA === idxB) continue;
+      if (idxA > idxB) {
+        var sw = idxA;
+        idxA = idxB;
+        idxB = sw;
+      }
+
+      var useStyle = cm.style === "l" ? "l" : "u";
+      var forcedSide = cm.side === "below" ? "below" : "above";
+      var placement = computeSmartCalloutPlacement(comp, data, bounds, idxA, idxB, forcedSide, idNum);
+
+      var trailAName = "Trail_" + idxA;
+      var trailBName = "Trail_" + idxB;
+      var hasTrailA = layerExists(comp, trailAName);
+      var hasTrailB = layerExists(comp, trailBName);
+
+      var fracAVal = idxA / Math.max(1, data.length - 1);
+      var yRatioAVal = (data[idxA].nilai - bounds.min) / bounds.range;
+      var fracBVal = idxB / Math.max(1, data.length - 1);
+      var yRatioBVal = (data[idxB].nilai - bounds.min) / bounds.range;
+
+      var anchorASnippet = buildCalloutAnchorSnippet("_pA", hasTrailA, trailAName, fracAVal, yRatioAVal);
+      var anchorBSnippet = buildCalloutAnchorSnippet("_pB", hasTrailB, trailBName, fracBVal, yRatioBVal);
+      var refRatioStr = placement.refRatio.toFixed(6);
+
+      var effectiveOffset =
+        useStyle === "l"
+          ? (placement.side === "above" ? -(22 + placement.tier * 36) : (22 + placement.tier * 36))
+          : placement.bracketOffset;
+
+      // Update Rings
+      var ringDefs = [
+        { name: "Callout_" + idNum + "_RingA", hasTrail: hasTrailA, trailName: trailAName, frac: fracAVal, yr: yRatioAVal },
+        { name: "Callout_" + idNum + "_RingB", hasTrail: hasTrailB, trailName: trailBName, frac: fracBVal, yr: yRatioBVal }
+      ];
+      for (var r = 0; r < ringDefs.length; r++) {
+        var rd = ringDefs[r];
+        if (!layerExists(comp, rd.name)) continue;
+        try {
+          var rLyr = comp.layer(rd.name);
+          if (rd.hasTrail) {
+            rLyr.property("Transform").property("Position").expression =
+              "try { thisComp.layer('" + rd.trailName + "').toComp([0, 0]); } catch(e) { value; }";
+          } else {
+            rLyr.property("Transform").property("Position").expression =
+              "try {\n" +
+              MARGIN_EXPR_HEADER +
+              buildCalloutAnchorSnippet("_pR", false, rd.trailName, rd.frac, rd.yr) +
+              "_pR;\n" +
+              "} catch(e) { value; }";
+          }
+          rLyr.property("Transform").property("Scale").expression =
+            "var _s = easeOut(time, " + tStart.toFixed(3) + ", " + tRingEnd.toFixed(3) + ", 0, 100); [_s, _s];";
+          rLyr.property("Transform").property("Opacity").expression =
+            "easeOut(time, " + tStart.toFixed(3) + ", " + (tStart + 0.25).toFixed(3) + ", 0, 100);";
+        } catch (eR) {}
+      }
+
+      // Update Line (Bracket Offset, Path expr, Trim Paths keyframes)
+      try {
+        var fxOff = getEffectSafe(lineLyr, "Bracket Offset");
+        if (fxOff) fxOff.property("Slider").setValue(effectiveOffset);
+
+        var brkGrp = lineLyr.property("Contents").property("Callout_Bracket");
+        var brkContents = brkGrp ? brkGrp.property("Contents") : null;
+        if (brkContents) {
+          var pathGrp = null;
+          try { pathGrp = brkContents.property("ADBE Vector Shape - Group"); } catch (eP1) {}
+          if (!pathGrp) {
+            for (var pi = 1; pi <= brkContents.numProperties; pi++) {
+              var pItem = brkContents.property(pi);
+              if (pItem && pItem.matchName === "ADBE Vector Shape - Group") { pathGrp = pItem; break; }
+            }
+          }
+          if (pathGrp) {
+            pathGrp.property("Path").expression =
+              buildCalloutLinePathExpr(useStyle, anchorASnippet, anchorBSnippet, refRatioStr);
+          }
+
+          var trimProp = null;
+          try { trimProp = brkContents.property("ADBE Vector Filter - Trim"); } catch (eT1) {}
+          if (trimProp) {
+            var endProp = trimProp.property("End");
+            if (endProp) {
+              while (endProp.numKeys > 0) {
+                endProp.removeKey(1);
+              }
+              endProp.setValue(0);
+              endProp.setValueAtTime(tStart, 0);
+              endProp.setValueAtTime(tLineEnd, 100);
+              for (var k = 1; k <= endProp.numKeys; k++) {
+                endProp.setTemporalEaseAtKey(
+                  k,
+                  [new KeyframeEase(0, 75)],
+                  [new KeyframeEase(0, 33)]
+                );
+              }
+            }
+          }
+        }
+      } catch (eL) {}
+
+      // Refresh Text diff (if format known) & Position/Opacity timing
+      var textName = "Callout_" + idNum + "_Text";
+      var valA = data[idxA].nilai;
+      var valB = data[idxB].nilai;
+      var diff = valB - valA;
+      var pct = valA !== 0 ? (diff / Math.abs(valA)) * 100 : null;
+      var isPositive = diff >= 0;
+
+      if (layerExists(comp, textName)) {
+        try {
+          var txtLyr = comp.layer(textName);
+          if (cm.format) {
+            var pref = meta && meta.indPrefix !== undefined ? String(meta.indPrefix) : "";
+            var suff = meta && meta.indSuffix !== undefined ? String(meta.indSuffix) : "";
+            var dec = meta && meta.indDecimals !== undefined ? parseInt(meta.indDecimals, 10) : NaN;
+            if (isNaN(dec)) {
+              var bothInt = Math.abs(valA - Math.round(valA)) < 1e-6 && Math.abs(valB - Math.round(valB)) < 1e-6;
+              dec = bothInt ? 0 : 2;
+            }
+            var newTxt = formatCalloutDiffText(diff, pct, cm.format, pref, suff, dec);
+            var spTxt = txtLyr.property("Source Text");
+            var td = spTxt.value;
+            if (td.text !== newTxt) {
+              td.text = newTxt;
+              spTxt.setValue(td);
+              var nr = txtLyr.sourceRectAtTime(0, false);
+              txtLyr.property("Transform").property("Anchor Point").setValue([
+                nr.left + nr.width / 2,
+                nr.top + nr.height / 2
+              ]);
+            }
+            cm.text = newTxt;
+          }
+          txtLyr.property("Transform").property("Position").expression =
+            buildCalloutTextPosExpr(useStyle, lineLyr.name, anchorASnippet, anchorBSnippet, refRatioStr, tLblStart, tLblEnd);
+          txtLyr.property("Transform").property("Opacity").expression =
+            "easeOut(time, " + tLblStart.toFixed(3) + ", " + tLblEnd.toFixed(3) + ", 0, 100);";
+        } catch (eTxt) {}
+      }
+
+      cm.id = idNum;
+      cm.idxA = idxA;
+      cm.idxB = idxB;
+      cm.needTrailA = hasTrailA;
+      cm.needTrailB = hasTrailB;
+      cm.fracA = Number(fracAVal.toFixed(6));
+      cm.yRatioA = Number(yRatioAVal.toFixed(6));
+      cm.fracB = Number(fracBVal.toFixed(6));
+      cm.yRatioB = Number(yRatioBVal.toFixed(6));
+      cm.maxRatio = Number(placement.maxRatio.toFixed(6));
+      cm.minRatio = Number(placement.minRatio.toFixed(6));
+      cm.durAnim = Number(tStart.toFixed(4));
+      cm.labelA = data[idxA].tanggal;
+      cm.labelB = data[idxB].tanggal;
+      cm.isPositive = isPositive;
+      cm.side = placement.side;
+      cm.tier = placement.tier;
+      lineLyr.comment = stringifyJSON(cm);
+    }
+  }
+
   function pruneOrphanedCallouts(comp, dataLen) {
     if (!comp) return;
     var orphanIds = [];
@@ -4354,6 +4550,8 @@ $.global.CSVTableVisualizer = (function () {
         if (!layerExists(comp, "Grid_Lines") || meta.gridSig !== gridSig) {
           buildUnifiedGridLines(comp, data, bounds, effectiveMaxX);
           meta.gridSig = gridSig;
+        } else {
+          ensureGridStyleLinked(comp);
         }
 
         if (!layerExists(comp, "Tracking_HLine") || meta.dimSig !== dimSig) {
@@ -4709,6 +4907,8 @@ $.global.CSVTableVisualizer = (function () {
         if (!layerExists(comp, "Grid_Lines") || meta.gridSig !== gridSig) {
           buildUnifiedGridLines(comp, data, bounds, effectiveMaxX);
           meta.gridSig = gridSig;
+        } else {
+          ensureGridStyleLinked(comp);
         }
 
         if (!layerExists(comp, "Tracking_HLine") || meta.dimSig !== dimSig) {
@@ -4860,6 +5060,8 @@ $.global.CSVTableVisualizer = (function () {
         meta.boundsMax = bounds.max;
         meta.boundsRange = bounds.range;
         writeBuildMeta(ctrlLayer, meta);
+
+        refreshExistingCallouts(comp, data, bounds, durAnim, meta);
 
         addBackground(comp);
         organizeLayers(comp);
@@ -5045,7 +5247,7 @@ $.global.CSVTableVisualizer = (function () {
         undoStarted = true;
 
         ensureCalloutEffects(ctrl);
-        var built = buildCalloutLayers(comp, data, bounds, idxA, idxB, calloutText, isPositive, durAnim, style);
+        var built = buildCalloutLayers(comp, data, bounds, idxA, idxB, calloutText, isPositive, durAnim, style, format);
         organizeLayers(comp);
 
         app.endUndoGroup();
@@ -5151,18 +5353,19 @@ $.global.CSVTableVisualizer = (function () {
         var hasTrailA = layerExists(comp, trailAName);
         var hasTrailB = layerExists(comp, trailBName);
 
-        var fracAVal = typeof cm.fracA === "number"
-          ? cm.fracA
-          : (data && data.length > 1 ? idxA / (data.length - 1) : 0);
-        var yRatioAVal = typeof cm.yRatioA === "number"
-          ? cm.yRatioA
-          : (data && bounds && idxA < data.length ? (data[idxA].nilai - bounds.min) / bounds.range : 0.5);
-        var fracBVal = typeof cm.fracB === "number"
-          ? cm.fracB
-          : (data && data.length > 1 ? idxB / (data.length - 1) : 1);
-        var yRatioBVal = typeof cm.yRatioB === "number"
-          ? cm.yRatioB
-          : (data && bounds && idxB < data.length ? (data[idxB].nilai - bounds.min) / bounds.range : 0.5);
+        var hasFresh = !!(data && bounds && bounds.range > 0 && idxA >= 0 && idxB < data.length && data.length > 1);
+        var fracAVal = hasFresh
+          ? (idxA / (data.length - 1))
+          : (typeof cm.fracA === "number" ? cm.fracA : 0);
+        var yRatioAVal = hasFresh
+          ? ((data[idxA].nilai - bounds.min) / bounds.range)
+          : (typeof cm.yRatioA === "number" ? cm.yRatioA : 0.5);
+        var fracBVal = hasFresh
+          ? (idxB / (data.length - 1))
+          : (typeof cm.fracB === "number" ? cm.fracB : 1);
+        var yRatioBVal = hasFresh
+          ? ((data[idxB].nilai - bounds.min) / bounds.range)
+          : (typeof cm.yRatioB === "number" ? cm.yRatioB : 0.5);
 
         var anchorASnippet = buildCalloutAnchorSnippet("_pA", hasTrailA, trailAName, fracAVal, yRatioAVal);
         var anchorBSnippet = buildCalloutAnchorSnippet("_pB", hasTrailB, trailBName, fracBVal, yRatioBVal);

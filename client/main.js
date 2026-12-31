@@ -231,6 +231,17 @@
     if (item.key === "yLabelTrackX") {
       return state.trackingActive ? 764 : Math.round(compW * 0.45);
     }
+    if (item.key === "barSize") {
+      var nRows = state.csvData ? state.csvData.length : 0;
+      if (nRows >= 2) {
+        var padX = Math.min(120, Math.max(64, Math.round(compW * 0.115)));
+        var gridW = compW - padX * 2;
+        var chartPadX = Math.min(40, Math.max(16, Math.round(gridW * 0.04)));
+        var chartW = Math.max(20, gridW - chartPadX * 2);
+        var slotW = chartW / (nRows - 1);
+        return Math.round(Math.max(2, slotW * 0.4) * 10) / 10;
+      }
+    }
     return item.defaultVal !== undefined ? item.defaultVal : 0;
   }
 
@@ -897,7 +908,7 @@
   // Commit control change to AE only on mouse release, Enter key, or blur/empty click
   var lastCommittedValues = {};
 
-  function commitControlValue(effectName, type, value) {
+  function commitControlValue(effectName, type, value, onFail) {
     if (!state.isPluginComp) return;
 
     var normalized =
@@ -916,6 +927,7 @@
     }).then(function (res) {
       if (!res.ok) {
         delete lastCommittedValues[effectName];
+        if (typeof onFail === "function") onFail();
         if (res.message) setStatus(res.message, "error");
       } else {
         var displayVal =
@@ -2948,6 +2960,7 @@
     open: false,
     item: null,
     initialHex: "#40c4ff",
+    preSampleHex: null,
     h: 199,
     s: 75,
     b: 100,
@@ -3126,7 +3139,9 @@
     renderProColorPicker(skipField);
   }
 
-  function stopWindowsEyedropper() {
+  function stopWindowsEyedropper(restorePrev) {
+    var prevHex = cpState.preSampleHex;
+    cpState.preSampleHex = null;
     if (cpState.eyedropperProc) {
       try { cpState.eyedropperProc.kill(); } catch (e) {}
       cpState.eyedropperProc = null;
@@ -3134,6 +3149,9 @@
     cpState.sampling = false;
     if (els.cpEyedropperBtn) els.cpEyedropperBtn.classList.remove("is-sampling");
     if (els.cpEyedropperLabel) els.cpEyedropperLabel.textContent = "Pipet";
+    if (restorePrev && prevHex && cpState.open) {
+      setProColorFromHex(prevHex);
+    }
   }
 
   function openProColorPicker(item, label, currentHex) {
@@ -3166,6 +3184,7 @@
     if (els.cpOverlay) els.cpOverlay.classList.add("hidden");
 
     if (item) {
+      var prevHex = cpState.initialHex;
       var inp = document.getElementById(item.input);
       var swatch = document.getElementById(item.swatch);
       var hexEl = document.getElementById(item.hex);
@@ -3174,7 +3193,11 @@
       if (hexEl) hexEl.textContent = finalHex.toUpperCase();
 
       if (applyChange) {
-        commitControlValue(item.effect, "color", finalHex);
+        commitControlValue(item.effect, "color", finalHex, function () {
+          if (inp) inp.value = prevHex;
+          if (swatch) swatch.style.backgroundColor = prevHex;
+          if (hexEl) hexEl.textContent = prevHex.toUpperCase();
+        });
       }
     }
   }
@@ -3228,13 +3251,14 @@
 
   function startScreenEyedropper() {
     if (cpState.sampling) {
-      stopWindowsEyedropper();
+      stopWindowsEyedropper(true);
       setCpHint("Pipet dibatalkan.", "");
       return;
     }
 
     var rgbBefore = hsbToRgbObj(cpState.h, cpState.s, cpState.b);
     var hexBefore = rgbObjToHex(rgbBefore.r, rgbBefore.g, rgbBefore.b);
+    cpState.preSampleHex = hexBefore;
 
     // Tier 1: Native Chromium EyeDropper API (if available)
     if (typeof window.EyeDropper === "function") {
@@ -3326,8 +3350,7 @@
               setProColorFromHex(chosen);
               setCpHint("Warna diambil: " + chosen.toUpperCase(), "ok");
             } else if (s === "CANCEL") {
-              stopWindowsEyedropper();
-              setProColorFromHex(hexBefore);
+              stopWindowsEyedropper(true);
               setCpHint("Pipet dibatalkan.", "");
             }
           });
@@ -3335,10 +3358,7 @@
 
         proc.on("close", function () {
           if (cpState.eyedropperProc === proc) {
-            stopWindowsEyedropper();
-            if (!picked) {
-              setProColorFromHex(hexBefore);
-            }
+            stopWindowsEyedropper(!picked);
           }
         });
         return;
@@ -3616,7 +3636,7 @@
       if (e.key === "Escape") {
         e.preventDefault();
         if (cpState.sampling) {
-          stopWindowsEyedropper();
+          stopWindowsEyedropper(true);
           setCpHint("Pipet dibatalkan.", "");
         } else {
           closeProColorPicker(false);
