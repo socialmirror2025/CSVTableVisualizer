@@ -1275,6 +1275,7 @@ $.global.CSVTableVisualizer = (function () {
     moveLayerToTop("Low_Line");
     moveLayerToTop("High_Line");
     moveLayerToTop("Tracking_HLine");
+    moveLayerToTop("Line_Fill");
     moveLayerToTop("Line_Chart");
     moveLayerToTop("Low_Label");
     moveLayerToTop("High_Label");
@@ -1487,6 +1488,29 @@ $.global.CSVTableVisualizer = (function () {
     }
   }
 
+  function ensureLineFillEffects(ctrlLayer) {
+    var fxVis = getEffectSafe(ctrlLayer, "Line Fill");
+    if (!fxVis) {
+      fxVis = ctrlLayer.property("Effects").addProperty("ADBE Checkbox Control");
+      fxVis.name = "Line Fill";
+      fxVis.property("Checkbox").setValue(1); // Visible by default
+    }
+
+    var fxOp = getEffectSafe(ctrlLayer, "Line Fill Opacity");
+    if (!fxOp) {
+      fxOp = ctrlLayer.property("Effects").addProperty("ADBE Slider Control");
+      fxOp.name = "Line Fill Opacity";
+      fxOp.property("Slider").setValue(45);
+    }
+
+    var fxCol = getEffectSafe(ctrlLayer, "Line Fill Color");
+    if (!fxCol) {
+      fxCol = ctrlLayer.property("Effects").addProperty("ADBE Color Control");
+      fxCol.name = "Line Fill Color";
+      try { fxCol.property("Color").setValue(hex(64, 196, 255)); } catch (e) {}
+    }
+  }
+
   function ensureMarginSliders(ctrlLayer, comp) {
     var m = getLayoutMetrics(comp);
     var defs = [
@@ -1621,6 +1645,10 @@ $.global.CSVTableVisualizer = (function () {
       highLowDash: readCheckbox("High-Low Dash", true),
       highColor: readColor("High Color", "#34d399"),
       lowColor: readColor("Low Color", "#f87171"),
+      hasLineFill: layerExists(comp, "Line_Fill"),
+      lineFillVisible: readCheckbox("Line Fill", true),
+      lineFillOpacity: readSlider("Line Fill Opacity", 45),
+      lineFillColor: readColor("Line Fill Color", readColor("Line color", "#40c4ff")),
       hasIndicator: layerExists(comp, "Value_Indikator"),
       indicatorVisible: layerExists(comp, "Value_Indikator") ? !!comp.layer("Value_Indikator").enabled : false,
       indicatorAlign: Math.round(readSlider("Indicator Align", 1)),
@@ -1645,6 +1673,7 @@ $.global.CSVTableVisualizer = (function () {
       ensureTrackXSlider(ctrlLayer, comp);
       ensureAllTrackingHLineEffects(ctrlLayer);
       ensureHighLowEffects(ctrlLayer);
+      ensureLineFillEffects(ctrlLayer);
       ensureMarginSliders(ctrlLayer, comp);
       ensureIndicatorEffects(ctrlLayer);
     } else {
@@ -1679,6 +1708,7 @@ $.global.CSVTableVisualizer = (function () {
       ensureMarginSliders(ctrlLayer, comp);
       ensureIndicatorEffects(ctrlLayer);
       ensureHighLowEffects(ctrlLayer);
+      ensureLineFillEffects(ctrlLayer);
 
       var fxYTrackX = ctrlLayer.property("Effects").addProperty("ADBE Slider Control");
       fxYTrackX.name = "Y Label Track X";
@@ -2250,6 +2280,128 @@ $.global.CSVTableVisualizer = (function () {
         [new KeyframeEase(0, 33)]
       );
     }
+
+    buildLineFill(comp, data, bounds, yRatios, pts);
+  }
+
+  // Area Gradient Fill directly beneath Line_Chart:
+  // Closed orthogonal polygon (siku left, right, bottom) synced to Line_Chart Trim Paths tip,
+  // with vertical fade reaching exact 0% opacity at the bottom baseline (_yBot).
+  function buildLineFill(comp, data, bounds, yRatios, curvePts) {
+    removeLayersWithPrefix(comp, "Line_Fill");
+    if (!data || data.length < 2) return;
+
+    var m = getLayoutMetrics(comp);
+    var fillPts = [];
+    for (var i = 0; i < curvePts.length; i++) {
+      fillPts.push(curvePts[i]);
+    }
+    var yBotLocal = m.yBaseAbs - m.anchorY;
+    fillPts.push([m.xEndLocal, yBotLocal]);
+    fillPts.push([m.xStartLocal, yBotLocal]);
+
+    var zeroT = [];
+    for (var z = 0; z < fillPts.length; z++) zeroT.push([0, 0]);
+
+    var fillLayer = comp.layers.addShape();
+    fillLayer.name = "Line_Fill";
+    fillLayer.property("Transform").property("Position").setValue([m.anchorX, m.anchorY]);
+
+    var fc = fillLayer.property("Contents");
+    var fg = fc.addProperty("ADBE Vector Group");
+    fg.name = "Area_Fill";
+    var fgc = fg.property("Contents");
+
+    var fp = fgc.addProperty("ADBE Vector Shape - Group");
+    var fs = new Shape();
+    fs.vertices = fillPts;
+    fs.inTangents = zeroT;
+    fs.outTangents = zeroT;
+    fs.closed = true;
+    fp.property("Path").setValue(fs);
+    fp.property("Path").expression =
+      "try {\n" +
+      MARGIN_EXPR_HEADER +
+      "var _line = thisComp.layer('Line_Chart');\n" +
+      "var _trimEnd = _line.content('Line').content('Trim Paths 1').end;\n" +
+      "var _ratios = [" + yRatios.join(",") + "];\n" +
+      "var _n = _ratios.length;\n" +
+      "if (_trimEnd <= 0.001) {\n" +
+      "    createPath([[_cStart - _ax, _yBot - _ay], [_cStart - _ax, _yBot - _ay]], [], [], true);\n" +
+      "} else {\n" +
+      "    var _pathProp = _line.content('Line').content('Path 1').path;\n" +
+      "    var _tip = _pathProp.pointOnPath(_trimEnd / 100);\n" +
+      "    var _tipX = _tip[0];\n" +
+      "    var _tipY = _tip[1];\n" +
+      "    var _pts = [];\n" +
+      "    for (var _i = 0; _i < _n; _i++) {\n" +
+      "        var _px = _cStart + (_i / Math.max(1, _n - 1)) * _cW - _ax;\n" +
+      "        if (_px < _tipX) {\n" +
+      "            var _py = (_yBot - _ratios[_i] * _yH) - _ay;\n" +
+      "            _pts.push([_px, _py]);\n" +
+      "        } else {\n" +
+      "            break;\n" +
+      "        }\n" +
+      "    }\n" +
+      "    _pts.push([_tipX, _tipY]);\n" +
+      "    _pts.push([_tipX, _yBot - _ay]);\n" +
+      "    _pts.push([_cStart - _ax, _yBot - _ay]);\n" +
+      "    createPath(_pts, [], [], true);\n" +
+      "}\n" +
+      "} catch(e) { value; }";
+
+    var fillProp = fgc.addProperty("ADBE Vector Graphic - Fill");
+    fillProp.property("Color").setValue([1, 1, 1, 1]);
+
+    // Comp-space vertical alpha gradient (immune to dynamic ShapeLayer bounding-box shifts):
+    // 1. Gradient Ramp paints white (_yTop) -> black (_yBot) in fixed comp coordinates
+    // 2. Shift Channels maps Ramp Luminance -> Alpha (exact 0% opacity at _yBot)
+    // 3. Set Matte composites with Line_Fill's own pre-effect Shape alpha (crisp orthogonal polygon)
+    // 4. Fill colors the gradient live from Control -> Line Fill Color
+    try {
+      var rampFx = fillLayer.property("Effects").addProperty("ADBE Ramp");
+      rampFx.name = "Gradient Alpha Map";
+      rampFx.property("Start Color").setValue([1, 1, 1, 1]);
+      rampFx.property("End Color").setValue([0, 0, 0, 1]);
+      rampFx.property("Start of Ramp").setValue([m.anchorX, m.padY]);
+      rampFx.property("Start of Ramp").expression =
+        "try {\n" +
+        "var _ctrl = thisComp.layer('Control');\n" +
+        "var _mT = Math.max(0, _ctrl.effect('Margin Top')('Slider'));\n" +
+        "[thisComp.width / 2, _mT];\n" +
+        "} catch(e) { [thisComp.width / 2, 120]; }";
+      rampFx.property("End of Ramp").setValue([m.anchorX, m.yBaseAbs]);
+      rampFx.property("End of Ramp").expression =
+        "try {\n" +
+        "var _ctrl = thisComp.layer('Control');\n" +
+        "var _mT = Math.max(0, _ctrl.effect('Margin Top')('Slider'));\n" +
+        "var _mB = Math.max(0, _ctrl.effect('Margin Bottom')('Slider'));\n" +
+        "[thisComp.width / 2, Math.max(_mT + 40, thisComp.height - _mB)];\n" +
+        "} catch(e) { [thisComp.width / 2, thisComp.height - 120]; }";
+
+      var shiftFx = fillLayer.property("Effects").addProperty("ADBE Shift Channels");
+      shiftFx.name = "Alpha From Gradient";
+      shiftFx.property("Take Alpha From").setValue(5); // Luminance
+
+      var matteFx = fillLayer.property("Effects").addProperty("ADBE Set Matte3");
+      matteFx.name = "Mask To Shape";
+      matteFx.property("Use For Matte").setValue(4); // Alpha Channel
+      matteFx.property("Composite Matte with Original").setValue(1); // ON
+
+      var colorFx = fillLayer.property("Effects").addProperty("ADBE Fill");
+      colorFx.name = "Fill Color";
+      colorFx.property("Color").expression =
+        "try { thisComp.layer('Control').effect('Line Fill Color')('Color'); } catch(e) { thisComp.layer('Control').effect('Line color')('Color'); }";
+    } catch (eGrad) {}
+
+    fillLayer.property("Transform").property("Opacity").expression =
+      "try {\n" +
+      "    var _ctrl = thisComp.layer('Control');\n" +
+      "    var _on = (_ctrl.effect('Line Fill')('Checkbox') == 1);\n" +
+      "    _on ? Math.min(100, Math.max(0, _ctrl.effect('Line Fill Opacity')('Slider'))) : 0;\n" +
+      "} catch(e) { 0; }";
+
+    collapseShapeLayer(fillLayer, "Line_Fill", null, null);
   }
 
   // Unified single ShapeLayer ("Bar_Chart") containing all animated bars + 1 shared Fill
@@ -2852,7 +3004,7 @@ $.global.CSVTableVisualizer = (function () {
 
     // PENTING: "Dot_Cursor" tidak diparent agar posisinya tetap absolut berdasar toComp(pt)
     var targetPrefixes = [
-      "Line_Chart", "Baseline", "Bar_", "Trail_", "Grid_VLine_", "XLabel_"
+      "Line_Chart", "Line_Fill", "Baseline", "Bar_", "Trail_", "Grid_VLine_", "XLabel_"
     ];
 
     var yTrackExpr =
@@ -3082,6 +3234,14 @@ $.global.CSVTableVisualizer = (function () {
             effectName === "Low Color")
         ) {
           ensureHighLowEffects(ctrl);
+          fx = getEffectSafe(ctrl, effectName);
+        } else if (
+          !fx &&
+          (effectName === "Line Fill" ||
+            effectName === "Line Fill Opacity" ||
+            effectName === "Line Fill Color")
+        ) {
+          ensureLineFillEffects(ctrl);
           fx = getEffectSafe(ctrl, effectName);
         } else if (!fx && effectName === "Tracking H-Line Size") {
           fx = ensureTrackingHLineSize(ctrl);
@@ -3328,7 +3488,7 @@ $.global.CSVTableVisualizer = (function () {
         for (var i = 1; i <= comp.numLayers; i++) {
           var lyr = comp.layer(i);
           var n = lyr.name;
-          if (mode === "line" && n === "Line_Chart") {
+          if (mode === "line" && (n === "Line_Chart" || n === "Line_Fill")) {
             lyr.enabled = nextEnabled;
           } else if (mode === "bar" && n.indexOf("Bar_") === 0) {
             lyr.enabled = nextEnabled;
@@ -3567,6 +3727,52 @@ $.global.CSVTableVisualizer = (function () {
           try { app.endUndoGroup(); } catch (err2) {}
         }
         return stringifyJSON({ ok: false, message: "Gagal mengubah High/Low Lines: " + e.message });
+      }
+    },
+
+    setLineFill: function (encodedPayload) {
+      var undoStarted = false;
+      try {
+        var params = decodePayload(encodedPayload);
+        var target = resolveTargetComp();
+        var actC = target.comp;
+        if (!actC) {
+          return stringifyJSON({
+            ok: false,
+            message: target.multiSelected
+              ? "Terpilih lebih dari 1 layer comp plugin. Pilih 1 layer saja."
+              : "Komposisi aktif / layer terpilih bukan hasil generate plugin."
+          });
+        }
+
+        if (!layerExists(actC, "Line_Fill")) {
+          return stringifyJSON({
+            ok: false,
+            message: "Comp ini belum memiliki layer Line_Fill. Generate Line Draw atau klik Update dahulu."
+          });
+        }
+
+        var enabled = !!params.enabled;
+        app.beginUndoGroup("CSVTableVisualizer: Toggle Fill Gradasi Line");
+        undoStarted = true;
+
+        var ctrl = actC.layer("Control");
+        ensureLineFillEffects(ctrl);
+        getEffectSafe(ctrl, "Line Fill").property("Checkbox").setValue(enabled ? 1 : 0);
+
+        app.endUndoGroup();
+        undoStarted = false;
+
+        return stringifyJSON(
+          buildStateSnapshot({
+            message: enabled ? "Fill gradasi Line Chart aktif." : "Fill gradasi Line Chart dimatikan."
+          })
+        );
+      } catch (e) {
+        if (undoStarted) {
+          try { app.endUndoGroup(); } catch (err2) {}
+        }
+        return stringifyJSON({ ok: false, message: "Gagal mengubah Fill Gradasi Line: " + e.message });
       }
     },
 
@@ -4074,8 +4280,9 @@ $.global.CSVTableVisualizer = (function () {
 
         if (prevVis.hasLine || (!anyModeExisted && (params.mode || "line") === "line")) {
           buildLineChart(comp, data, durAnim, bounds);
-          if (prevVis.hasLine && layerExists(comp, "Line_Chart")) {
-            comp.layer("Line_Chart").enabled = prevVis.lineVisible;
+          if (prevVis.hasLine) {
+            if (layerExists(comp, "Line_Chart")) comp.layer("Line_Chart").enabled = prevVis.lineVisible;
+            if (layerExists(comp, "Line_Fill")) comp.layer("Line_Fill").enabled = prevVis.lineVisible;
           }
           rebuiltModes.push("Line");
         }

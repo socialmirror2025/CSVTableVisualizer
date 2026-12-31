@@ -458,6 +458,43 @@
             </div>
           </section>
 
+          <!-- 1b. Fill Gradasi Line Chart -->
+          <section class="card" id="lineFillCard">
+            <div class="section-head">
+              <span class="section-label">Fill Gradasi Line</span>
+              <label class="switch" aria-label="Toggle Fill Gradasi Line" title="Tampilkan / sembunyikan fill gradasi di bawah Line Chart">
+                <input type="checkbox" id="chkLineFill" checked disabled />
+                <span class="switch-track"></span>
+              </label>
+            </div>
+
+            <div class="hline-style-box is-disabled" id="lineFillStyleBox">
+              <label class="color-tile compact">
+                <input type="color" id="ctrlLineFillColor" data-effect="Line Fill Color" value="#40c4ff" disabled />
+                <span class="color-swatch" id="swatchLineFillColor"></span>
+                <span class="color-meta">
+                  <span class="color-name">Warna Gradasi</span>
+                  <span class="color-hex" id="hexLineFillColor">#40C4FF</span>
+                </span>
+              </label>
+
+              <div class="slider-row" data-effect="Line Fill Opacity">
+                <div class="slider-top">
+                  <span class="slider-label">Opasitas Atas (0% di bawah)</span>
+                  <div class="slider-val-box">
+                    <input type="text" class="slider-num" id="numLineFillOpacity" data-math="true" data-min="0" data-max="100" data-int="true" inputmode="decimal" autocomplete="off" value="45" disabled />
+                    <span class="slider-unit">%</span>
+                  </div>
+                </div>
+                <input type="range" class="slider-range" id="rngLineFillOpacity" min="0" max="100" step="1" value="45" disabled />
+              </div>
+            </div>
+
+            <p class="ind-empty-hint hidden" id="lineFillEmptyHint">
+              Generate mode Line Draw atau klik Update untuk menambahkan fill gradasi.
+            </p>
+          </section>
+
           <!-- 2. Chart Geometry Sliders -->
           <section class="card">
             <div class="section-head">

@@ -125,6 +125,10 @@
     chkHLDash: document.getElementById("chkHLDash"),
     highLowEmptyHint: document.getElementById("highLowEmptyHint"),
 
+    chkLineFill: document.getElementById("chkLineFill"),
+    lineFillStyleBox: document.getElementById("lineFillStyleBox"),
+    lineFillEmptyHint: document.getElementById("lineFillEmptyHint"),
+
     calloutBadge: document.getElementById("calloutBadge"),
     calloutPreviewBox: document.getElementById("calloutPreviewBox"),
     calloutPairRow: document.getElementById("calloutPairRow"),
@@ -177,6 +181,7 @@
     { key: "yLabelTrackX", effect: "Y Label Track X", rng: "rngYTrackX", num: "numYTrackX" },
     { key: "trackingHLineSize", effect: "Tracking H-Line Size", rng: "rngHLineSize", num: "numHLineSize" },
     { key: "highLowSize", effect: "High-Low Size", rng: "rngHLSize", num: "numHLSize" },
+    { key: "lineFillOpacity", effect: "Line Fill Opacity", rng: "rngLineFillOpacity", num: "numLineFillOpacity" },
     { key: "indicatorSize", effect: "Indicator Size", rng: "rngIndSize", num: "numIndSize" },
     { key: "indicatorRadius", effect: "Indicator Radius", rng: "rngIndRadius", num: "numIndRadius" },
     { key: "indicatorBgOpacity", effect: "Indicator BG Opacity", rng: "rngIndOpacity", num: "numIndOpacity" }
@@ -190,6 +195,7 @@
     { key: "trackingHLineColor", effect: "Tracking H-Line Color", input: "ctrlHLineColor", swatch: "swatchHLineColor", hex: "hexHLineColor" },
     { key: "highColor", effect: "High Color", input: "ctrlHighColor", swatch: "swatchHighColor", hex: "hexHighColor" },
     { key: "lowColor", effect: "Low Color", input: "ctrlLowColor", swatch: "swatchLowColor", hex: "hexLowColor" },
+    { key: "lineFillColor", effect: "Line Fill Color", input: "ctrlLineFillColor", swatch: "swatchLineFillColor", hex: "hexLineFillColor" },
     { key: "indicatorTextColor", effect: "Indicator Text Color", input: "ctrlIndTextColor", swatch: "swatchIndTextColor", hex: "hexIndTextColor" },
     { key: "indicatorBgColor", effect: "Indicator BG Color", input: "ctrlIndBgColor", swatch: "swatchIndBgColor", hex: "hexIndBgColor" }
   ];
@@ -728,6 +734,29 @@
 
     // Sync High / Low Lines card
     updateHighLowUI(controls);
+
+    // Sync Fill Gradasi Line card
+    updateLineFillUI(controls);
+  }
+
+  function updateLineFillUI(controls) {
+    var hasLF = !!(state.isPluginComp && controls && controls.hasLineFill);
+    var isOn = hasLF && !!controls.lineFillVisible;
+
+    if (els.chkLineFill) {
+      els.chkLineFill.disabled = !hasLF;
+      els.chkLineFill.checked = isOn;
+    }
+    if (els.lineFillEmptyHint) {
+      els.lineFillEmptyHint.classList.toggle("hidden", hasLF);
+    }
+    if (els.lineFillStyleBox) {
+      els.lineFillStyleBox.classList.toggle("is-disabled", !isOn);
+    }
+    ["ctrlLineFillColor", "rngLineFillOpacity", "numLineFillOpacity"].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.disabled = !isOn;
+    });
   }
 
   function updateHighLowUI(controls) {
@@ -2225,6 +2254,23 @@
       els.chkIndFixedBg.addEventListener("change", function () {
         if (!state.isPluginComp) return;
         commitControlValue("Indicator Fixed BG", "checkbox", !!els.chkIndFixedBg.checked);
+      });
+    }
+
+    // Fill Gradasi Line visibility toggle
+    if (els.chkLineFill) {
+      els.chkLineFill.addEventListener("change", function () {
+        if (!state.isPluginComp) return;
+        var enabled = !!els.chkLineFill.checked;
+        callHost("setLineFill", { enabled: enabled }).then(function (res) {
+          if (!res.ok) {
+            els.chkLineFill.checked = !enabled;
+            setStatus(res.message || "Gagal mengubah Fill Gradasi Line.", "error");
+            return;
+          }
+          applyAppStateSnapshot(res);
+          setStatus(res.message, "idle");
+        });
       });
     }
 
