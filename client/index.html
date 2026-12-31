@@ -317,36 +317,6 @@
             </div>
           </div>
         </section>
-
-        <!-- 6. Action Buttons -->
-        <section class="actions">
-          <button type="button" class="btn-primary" id="btnGenerate">
-            <svg class="btn-icon" width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-              <polygon points="6 4 20 12 6 20 6 4" />
-            </svg>
-            <span class="btn-label">Generate / Add Mode</span>
-            <span class="spinner hidden" aria-hidden="true"></span>
-          </button>
-
-          <div class="grid-2">
-            <button type="button" class="btn-secondary" id="btnValueIndikator" disabled>
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M12 2H2v10l9.29 9.29c.94.94 2.48.94 3.42 0l6.58-6.58c.94-.94.94-2.48 0-3.42L12 2Z" />
-                <path d="M7 7h.01" />
-              </svg>
-              <span>Value Indikator</span>
-            </button>
-
-            <button type="button" class="btn-secondary js-track-toggle" id="btnTrackCenter">
-              <span class="track-dot" aria-hidden="true"></span>
-              <svg class="track-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-                <circle cx="12" cy="12" r="3" />
-                <path d="M3 12h4m10 0h4M12 3v4m0 10v4" />
-              </svg>
-              <span class="js-track-label">Tracking</span>
-            </button>
-          </div>
-        </section>
       </div>
 
       <!-- ==================== TAB 2: LIVE CONTROL ==================== -->
@@ -804,6 +774,48 @@
         </section>
       </div>
     </main>
+
+    <!-- Fixed Generator Action Dock (Unaffected by scroll, rides smoothly with Daftar Komposisi resize) -->
+    <section class="generator-dock actions" id="generatorDock" aria-label="Aksi Generate">
+      <div class="gen-primary-row">
+        <button type="button" class="btn-primary" id="btnGenerate">
+          <svg class="btn-icon" width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+            <polygon points="6 4 20 12 6 20 6 4" />
+          </svg>
+          <span class="btn-label">Generate / Add Mode</span>
+          <span class="spinner hidden" aria-hidden="true"></span>
+        </button>
+
+        <button type="button" class="btn-update" id="btnUpdateComp" title="Perbarui komposisi yang sudah ada (semua mode + pertahankan style Control)" disabled>
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+            <path d="M3 3v5h5" />
+            <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+            <path d="M16 16h5v5" />
+          </svg>
+          <span>Update</span>
+        </button>
+      </div>
+
+      <div class="grid-2">
+        <button type="button" class="btn-secondary" id="btnValueIndikator" disabled>
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 2H2v10l9.29 9.29c.94.94 2.48.94 3.42 0l6.58-6.58c.94-.94.94-2.48 0-3.42L12 2Z" />
+            <path d="M7 7h.01" />
+          </svg>
+          <span>Value Indikator</span>
+        </button>
+
+        <button type="button" class="btn-secondary js-track-toggle" id="btnTrackCenter">
+          <span class="track-dot" aria-hidden="true"></span>
+          <svg class="track-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M3 12h4m10 0h4M12 3v4m0 10v4" />
+          </svg>
+          <span class="js-track-label">Tracking</span>
+        </button>
+      </div>
+    </section>
 
     <!-- Vertical Resize Handle for Docked Daftar Komposisi Panel -->
     <div class="dock-resizer" id="compDockResizer" role="separator" aria-orientation="horizontal" title="Tarik untuk mengubah tinggi Daftar Komposisi (klik ganda untuk reset)">

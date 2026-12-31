@@ -2753,6 +2753,9 @@ $.global.CSVTableVisualizer = (function () {
         }
 
         meta.dimSig = dimSig;
+        if (params.csvPath) meta.csvPath = params.csvPath;
+        meta.valueColIndex = parsed.valueColIndex;
+        meta.maxRows = params.maxRows !== undefined ? params.maxRows : 0;
         writeBuildMeta(ctrlLayer, meta);
 
         var msg = "";
@@ -2843,6 +2846,16 @@ $.global.CSVTableVisualizer = (function () {
         buildValueIndikatorManual(comp, data, durAnim, prefix, suffix, numDecimals);
         organizeLayers(comp);
 
+        if (layerExists(comp, "Control")) {
+          var indCtrl = comp.layer("Control");
+          var indMeta = readBuildMeta(indCtrl);
+          indMeta.indPrefix = prefix;
+          indMeta.indSuffix = suffix;
+          indMeta.indDecimals = numDecimals;
+          if (params.csvPath) indMeta.csvPath = params.csvPath;
+          writeBuildMeta(indCtrl, indMeta);
+        }
+
         app.endUndoGroup();
         undoStarted = false;
 
@@ -2859,6 +2872,302 @@ $.global.CSVTableVisualizer = (function () {
           ok: false,
           message: "Gagal membuat Value Indikator: " + err.message
         });
+      }
+    },
+
+    updateComp: function (encodedPayload) {
+      var undoStarted = false;
+      try {
+        if (!app.project) {
+          return stringifyJSON({ ok: false, message: "Tidak ada project After Effects aktif." });
+        }
+        var params = decodePayload(encodedPayload);
+        var compName = trimStr(params.compName);
+        var comp = compName ? findCompByName(compName) : null;
+        if (!comp) {
+          var resolved = resolveTargetComp();
+          comp = resolved.comp;
+        }
+        if (!comp) {
+          return stringifyJSON({
+            ok: false,
+            message: "Komposisi '" + (compName || "") + "' belum ditemukan. Gunakan Generate dahulu."
+          });
+        }
+
+        var existingCtrl = layerExists(comp, "Control") ? comp.layer("Control") : null;
+        var meta = readBuildMeta(existingCtrl);
+
+        var effectivePath = params.csvPath || meta.csvPath || "";
+        var rawText = readCSVText(effectivePath, params.csvContent);
+        if (rawText === null) {
+          return stringifyJSON({
+            ok: false,
+            message: "File CSV tidak ditemukan. Silakan pilih file CSV terlebih dahulu."
+          });
+        }
+
+        var effectiveCol =
+          params.csvPath || params.csvContent
+            ? params.valueColIndex
+            : (meta.valueColIndex !== undefined ? meta.valueColIndex : params.valueColIndex);
+        var effectiveMaxRows =
+          params.csvPath || params.csvContent
+            ? params.maxRows
+            : (meta.maxRows !== undefined ? meta.maxRows : params.maxRows);
+
+        var parsed = parseCSV(rawText, effectiveCol, effectiveMaxRows);
+        var data = parsed.data;
+        if (data.length < 2) {
+          return stringifyJSON({
+            ok: false,
+            message: "Data CSV terlalu sedikit (minimal 2 baris numerik valid)."
+          });
+        }
+
+        var durAnim = parseFloat(params.durAnim);
+        if (isNaN(durAnim) || durAnim <= 0) durAnim = 4;
+        var durComp = parseFloat(params.durComp);
+        if (isNaN(durComp) || durComp <= 0) durComp = 6;
+        if (durComp < durAnim) durComp = durAnim;
+
+        var fps = parseFloat(params.fps);
+        if (isNaN(fps) || fps <= 0) fps = 24;
+        var cw = parseInt(params.width, 10);
+        if (isNaN(cw) || cw < 100) cw = comp.width;
+        var ch = parseInt(params.height, 10);
+        if (isNaN(ch) || ch < 100) ch = comp.height;
+
+        var chartTitle = trimStr(params.chartTitle) || "Estimasi Trafik Data Seluler Indonesia";
+        var manualMin = (params.minY === "" || params.minY === null || params.minY === undefined)
+          ? NaN
+          : parseNumericString(params.minY);
+        var manualMax = (params.maxY === "" || params.maxY === null || params.maxY === undefined)
+          ? NaN
+          : parseNumericString(params.maxY);
+
+        var bounds = getChartBounds(data, manualMin, manualMax);
+
+        // Snapshot existing modes, visibility, tracking, and custom fonts BEFORE rebuild
+        var prevVis = readChartVisibility(comp);
+        var hadIndicator = layerExists(comp, "Value_Indikator");
+        var prevIndVisible = hadIndicator ? !!comp.layer("Value_Indikator").enabled : true;
+
+        function readLayerFont(lyr) {
+          if (!lyr) return "";
+          try {
+            var sp = lyr.property("Source Text");
+            if (sp && sp.value && sp.value.font) return String(sp.value.font);
+          } catch (e) {}
+          return "";
+        }
+
+        var prevFonts = { title: "", xLabel: "", yLabel: "", value: "" };
+        for (var fi = 1; fi <= comp.numLayers; fi++) {
+          var fl = comp.layer(fi);
+          if (!prevFonts.title && fl.name === "Chart_Title") prevFonts.title = readLayerFont(fl);
+          else if (!prevFonts.xLabel && fl.name.indexOf("XLabel_") === 0 && fl.name !== "XLabel_Group_Marker") prevFonts.xLabel = readLayerFont(fl);
+          else if (!prevFonts.yLabel && fl.name.indexOf("YLabel_") === 0) prevFonts.yLabel = readLayerFont(fl);
+          else if (!prevFonts.value && fl.name === "Value_Indikator") prevFonts.value = readLayerFont(fl);
+        }
+
+        app.beginUndoGroup("CSVTableVisualizer: Update Comp");
+        undoStarted = true;
+
+        // Update composition dimensions, duration, and FPS in-place (preserves precomp links!)
+        comp.width = cw;
+        comp.height = ch;
+        comp.duration = durComp;
+        comp.frameRate = fps;
+        comp.openInViewer();
+
+        var wasTracking = false;
+        if (layerExists(comp, "Chart_Mover")) {
+          wasTracking = true;
+          disableTracking(comp);
+        }
+
+        var m = getLayoutMetrics(comp);
+        var slotW = m.chartW / (data.length - 1);
+        var defaultBarW = Math.max(2, slotW * 0.4);
+
+        var ctrlLayer = getOrCreateControlLayer(comp, defaultBarW);
+
+        var dimSig = comp.width + "x" + comp.height;
+        var xIdxForSig =
+          data.length > AUTO_SKIP_THRESHOLD
+            ? computeSampleIndices(data.length, MAX_AUTO_X_LABELS)
+            : computeSampleIndices(data.length, data.length);
+        var xLabelNames = [];
+        for (var xi = 0; xi < xIdxForSig.length; xi++) {
+          xLabelNames.push(xIdxForSig[xi] + ":" + data[xIdxForSig[xi]].tanggal);
+        }
+        var xSig = dimSig + "|" + data.length + "|" + xLabelNames.join("|");
+        var ySig = dimSig + "|" + bounds.min + "|" + bounds.max + "|" + bounds.gridRows;
+
+        addBackground(comp);
+        addChartTitle(comp, chartTitle);
+
+        var rebuiltX = false;
+        var rebuiltY = false;
+
+        var hasXAxis = hasLayerWithPrefix(comp, "XLabel_") && hasLayerWithPrefix(comp, "Grid_VLine_");
+        if (!hasXAxis || meta.xSig !== xSig) {
+          buildXAxisLabels(comp, data);
+          meta.xSig = xSig;
+          rebuiltX = true;
+        }
+
+        var hasYAxis = hasLayerWithPrefix(comp, "YLabel_") && hasLayerWithPrefix(comp, "Grid_Line_");
+        if (!hasYAxis || meta.ySig !== ySig) {
+          buildYAxisLabelsAndGrid(comp, bounds);
+          meta.ySig = ySig;
+          rebuiltY = true;
+        }
+
+        if (!layerExists(comp, "Baseline") || meta.dimSig !== dimSig) {
+          buildBaseline(comp);
+        }
+
+        if (!layerExists(comp, "Tracking_HLine") || meta.dimSig !== dimSig) {
+          buildTrackingHLine(comp);
+        }
+
+        // Rebuild ALL existing stacked modes simultaneously so everything stays 100% synced
+        var rebuiltModes = [];
+        var anyModeExisted = prevVis.hasLine || prevVis.hasBar || prevVis.hasDot;
+
+        if (prevVis.hasLine || (!anyModeExisted && (params.mode || "line") === "line")) {
+          buildLineChart(comp, data, durAnim, bounds);
+          if (prevVis.hasLine && layerExists(comp, "Line_Chart")) {
+            comp.layer("Line_Chart").enabled = prevVis.lineVisible;
+          }
+          rebuiltModes.push("Line");
+        }
+
+        if (prevVis.hasBar || (!anyModeExisted && params.mode === "bar")) {
+          buildBarChart(comp, data, durAnim, bounds);
+          if (prevVis.hasBar && !prevVis.barVisible) {
+            for (var bi = 1; bi <= comp.numLayers; bi++) {
+              if (comp.layer(bi).name.indexOf("Bar_") === 0) comp.layer(bi).enabled = false;
+            }
+          }
+          rebuiltModes.push("Bar");
+        }
+
+        if (prevVis.hasDot || (!anyModeExisted && params.mode === "dot")) {
+          buildDotChart(comp, data, durAnim, bounds);
+          if (prevVis.hasDot && !prevVis.dotVisible) {
+            for (var di = 1; di <= comp.numLayers; di++) {
+              var dn = comp.layer(di).name;
+              if (dn === "Dot_Cursor" || dn.indexOf("Trail_") === 0) comp.layer(di).enabled = false;
+            }
+          }
+          rebuiltModes.push("Dot");
+        }
+
+        if (hadIndicator) {
+          var usePrefix = params.prefix !== undefined && params.prefix !== "" ? String(params.prefix) : (meta.indPrefix !== undefined ? String(meta.indPrefix) : String(params.prefix || ""));
+          var useSuffix = params.suffix !== undefined && params.suffix !== "" ? String(params.suffix) : (meta.indSuffix !== undefined ? String(meta.indSuffix) : String(params.suffix || ""));
+          var useDec = parseInt(params.decimals, 10);
+          if (isNaN(useDec)) useDec = meta.indDecimals !== undefined ? meta.indDecimals : 2;
+          useDec = Math.max(0, Math.min(4, useDec));
+
+          buildValueIndikatorManual(comp, data, durAnim, usePrefix, useSuffix, useDec);
+          if (!prevIndVisible) {
+            if (layerExists(comp, "Value_Indikator")) comp.layer("Value_Indikator").enabled = false;
+            if (layerExists(comp, "Value_Indikator_BG")) comp.layer("Value_Indikator_BG").enabled = false;
+          }
+          meta.indPrefix = usePrefix;
+          meta.indSuffix = useSuffix;
+          meta.indDecimals = useDec;
+          rebuiltModes.push("Indikator");
+        }
+
+        // Restore any custom fonts on rebuilt text layers
+        function applySavedFont(lyr, fontName, kind) {
+          if (!lyr || !fontName) return;
+          try {
+            var sp = lyr.property("Source Text");
+            if (!sp) return;
+            var hadExpr = false;
+            if (sp.expression && sp.expressionEnabled) {
+              hadExpr = true;
+              sp.expressionEnabled = false;
+            }
+            var td = sp.value;
+            if (td.font !== fontName) {
+              td.font = fontName;
+              sp.setValue(td);
+            }
+            if (hadExpr) sp.expressionEnabled = true;
+
+            if (kind === "yLabel") {
+              var yr = lyr.sourceRectAtTime(0, false);
+              lyr.property("Transform").property("Anchor Point").setValue([yr.left + yr.width, yr.top + yr.height / 2]);
+            } else if (kind === "xLabel") {
+              var xr = lyr.sourceRectAtTime(0, false);
+              var rot = lyr.property("Transform").property("Rotation").value;
+              if (Math.abs(rot) > 1) {
+                lyr.property("Transform").property("Anchor Point").setValue([xr.left + xr.width, xr.top + xr.height / 2]);
+              } else {
+                lyr.property("Transform").property("Anchor Point").setValue([xr.left + xr.width / 2, xr.top]);
+              }
+            } else if (kind === "value" && layerExists(comp, "Value_Indikator_BG")) {
+              var nmr = measureIndicatorMaxRect(lyr, lyr.comment || "88.888,88");
+              buildIndicatorBgExpressions(comp.layer("Value_Indikator_BG"), nmr.width, nmr.height, nmr.top);
+            }
+          } catch (eF) {}
+        }
+
+        if (rebuiltX && prevFonts.xLabel) {
+          for (var rx = 1; rx <= comp.numLayers; rx++) {
+            var xl = comp.layer(rx);
+            if (xl.name.indexOf("XLabel_") === 0 && xl.name !== "XLabel_Group_Marker") {
+              applySavedFont(xl, prevFonts.xLabel, "xLabel");
+            }
+          }
+        }
+        if (rebuiltY && prevFonts.yLabel) {
+          for (var ry = 1; ry <= comp.numLayers; ry++) {
+            var yl = comp.layer(ry);
+            if (yl.name.indexOf("YLabel_") === 0) {
+              applySavedFont(yl, prevFonts.yLabel, "yLabel");
+            }
+          }
+        }
+        if (hadIndicator && prevFonts.value && layerExists(comp, "Value_Indikator")) {
+          applySavedFont(comp.layer("Value_Indikator"), prevFonts.value, "value");
+        }
+
+        meta.dimSig = dimSig;
+        if (effectivePath) meta.csvPath = effectivePath;
+        meta.valueColIndex = parsed.valueColIndex;
+        meta.maxRows = effectiveMaxRows !== undefined ? effectiveMaxRows : 0;
+        writeBuildMeta(ctrlLayer, meta);
+
+        addBackground(comp);
+        organizeLayers(comp);
+
+        if (wasTracking) {
+          enableTracking(comp);
+        }
+
+        app.endUndoGroup();
+        undoStarted = false;
+
+        return stringifyJSON(
+          buildStateSnapshot({
+            compName: comp.name,
+            durComp: durComp,
+            message: "Comp '" + comp.name + "' diperbarui (" + rebuiltModes.join(" + ") + ")."
+          })
+        );
+      } catch (e) {
+        if (undoStarted) {
+          try { app.endUndoGroup(); } catch (err2) {}
+        }
+        return stringifyJSON({ ok: false, message: "Gagal update comp: " + e.message });
       }
     },
 

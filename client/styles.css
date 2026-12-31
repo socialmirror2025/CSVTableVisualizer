@@ -851,11 +851,61 @@ input[type="number"]::-webkit-outer-spin-button {
   font-weight: 600;
 }
 
-/* ── Action Buttons ── */
+/* ── Action Buttons & Fixed Generator Dock ── */
 .actions {
   display: flex;
   flex-direction: column;
   gap: 7px;
+}
+
+.generator-dock {
+  flex-shrink: 0;
+  padding: 9px 14px 10px;
+  background: var(--bg-app);
+  border-top: 1px solid var(--border-subtle);
+}
+
+.gen-primary-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px;
+}
+
+.btn-update {
+  appearance: none;
+  height: 36px;
+  padding: 0 11px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 150ms var(--ease);
+}
+
+.btn-update:hover:not(:disabled) {
+  background: rgba(56, 189, 248, 0.2);
+  color: #e0f2fe;
+}
+
+.btn-update:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.btn-update:disabled {
+  opacity: 0.35;
+  border-color: var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-muted);
+  cursor: not-allowed;
 }
 
 .btn-primary {

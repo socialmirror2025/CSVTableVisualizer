@@ -48,6 +48,7 @@
     tabButtons: document.querySelectorAll(".tab-btn"),
     paneGenerator: document.getElementById("paneGenerator"),
     paneControl: document.getElementById("paneControl"),
+    generatorDock: document.getElementById("generatorDock"),
 
     csvBadge: document.getElementById("csvBadge"),
     csvDropzone: document.getElementById("csvDropzone"),
@@ -85,6 +86,7 @@
     indicatorPreview: document.getElementById("indicatorPreview"),
 
     btnGenerate: document.getElementById("btnGenerate"),
+    btnUpdateComp: document.getElementById("btnUpdateComp"),
     btnValueIndikator: document.getElementById("btnValueIndikator"),
     trackToggleButtons: document.querySelectorAll(".js-track-toggle"),
 
@@ -259,6 +261,9 @@
     });
     els.paneGenerator.classList.toggle("active", tabName === "generator");
     els.paneControl.classList.toggle("active", tabName === "control");
+    if (els.generatorDock) {
+      els.generatorDock.classList.toggle("hidden", tabName !== "generator");
+    }
   }
 
   function showLoadingScreen(title, subtitle) {
@@ -285,9 +290,18 @@
     });
   }
 
+  function updateUpdateButtonState() {
+    if (!els.btnUpdateComp) return;
+    var targetName = (els.compName.value || "").trim();
+    var compExists = targetName && state.comps.indexOf(targetName) !== -1;
+    var canUpdate = !state.busy && (compExists || state.isPluginComp);
+    els.btnUpdateComp.disabled = !canUpdate;
+  }
+
   function setBusy(isBusy, label) {
     state.busy = isBusy;
     els.btnGenerate.disabled = isBusy;
+    updateUpdateButtonState();
     Array.prototype.forEach.call(els.trackToggleButtons, function (btn) {
       btn.disabled = isBusy;
     });
@@ -1210,6 +1224,7 @@
     updateVisibilityUI(res.visibility);
     updateFontCardUI();
     renderCompsList(res.comps);
+    updateUpdateButtonState();
   }
 
   async function syncOnPanelFocus() {
@@ -1411,6 +1426,62 @@
       selectedTextFont: res.selectedTextFont,
       comps: res.comps
     });
+    setStatus(res.message, "success");
+  }
+
+  async function handleUpdateComp() {
+    [els.minY, els.maxY, els.durAnim, els.durComp, els.fps, els.compWidth, els.compHeight].forEach(function (el) {
+      resolveMathInput(el);
+    });
+
+    var targetCompName = els.compName.value.trim() || state.activeCompName || "Visualisasi_Data";
+
+    updateTimingSummary();
+    setBusy(true, "Memperbarui...");
+    showLoadingScreen(
+      "Memperbarui " + targetCompName,
+      "Mohon menunggu, sedang memperbarui semua mode & mempertahankan style..."
+    );
+    setStatus("Memperbarui komposisi '" + targetCompName + "', mohon menunggu...", "working");
+
+    await waitForNextPaint();
+
+    var payload = {
+      csvPath: state.csvPath,
+      csvContent: state.csvPath ? "" : state.csvContent,
+      valueColIndex: state.valueColIndex,
+      maxRows: state.maxRows,
+      compName: targetCompName,
+      chartTitle: els.chartTitle.value.trim() || "Estimasi Trafik Data Seluler Indonesia",
+      minY: els.minY.value.trim(),
+      maxY: els.maxY.value.trim(),
+      durAnim: els.durAnim.value,
+      durComp: els.durComp.value,
+      fps: els.fps.value,
+      width: els.compWidth.value,
+      height: els.compHeight.value,
+      mode: state.mode,
+      prefix: els.valPrefix.value,
+      suffix: els.valSuffix.value,
+      decimals: state.decimals
+    };
+
+    var res;
+    try {
+      res = await callHost("updateComp", payload);
+    } finally {
+      hideLoadingScreen();
+      setBusy(false);
+    }
+
+    if (!res || !res.ok) {
+      setStatus((res && res.message) || "Gagal memperbarui komposisi.", "error");
+      return;
+    }
+
+    if (res.durComp) els.durComp.value = String(res.durComp);
+    updateTimingSummary();
+    applyAppStateSnapshot(res);
     setStatus(res.message, "success");
   }
 
@@ -1962,6 +2033,10 @@
 
     // Primary & secondary actions
     els.btnGenerate.addEventListener("click", handleGenerate);
+    if (els.btnUpdateComp) {
+      els.btnUpdateComp.addEventListener("click", handleUpdateComp);
+    }
+    els.compName.addEventListener("input", updateUpdateButtonState);
     els.btnValueIndikator.addEventListener("click", handleAddValueIndikator);
     Array.prototype.forEach.call(els.trackToggleButtons, function (btn) {
       btn.addEventListener("click", handleToggleTracking);
@@ -2012,7 +2087,8 @@
     var MIN_HEIGHT = 76;
 
     function getMaxHeight() {
-      return Math.max(150, Math.floor(window.innerHeight * 0.58));
+      var dockReserve = state.activeTab === "generator" ? 260 : 190;
+      return Math.max(120, Math.min(Math.floor(window.innerHeight * 0.55), window.innerHeight - dockReserve));
     }
 
     function applyDockHeight(h, persist) {
