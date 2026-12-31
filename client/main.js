@@ -12,6 +12,7 @@
     csvHeaders: [],
     valueColIndex: 1,
     maxRows: 0,
+    maxXLabels: 12,
     csvData: [],
     csvLastValue: null,
     mode: "line",
@@ -62,6 +63,8 @@
     csvColSelect: document.getElementById("csvColSelect"),
     csvLimitRow: document.getElementById("csvLimitRow"),
     csvMaxRows: document.getElementById("csvMaxRows"),
+    csvXSkipRow: document.getElementById("csvXSkipRow"),
+    csvMaxXLabels: document.getElementById("csvMaxXLabels"),
     csvTruncateNotice: document.getElementById("csvTruncateNotice"),
 
     modeButtons: document.querySelectorAll(".mode-item"),
@@ -847,9 +850,12 @@
 
     renderColumnSelector(state.csvHeaders, state.valueColIndex);
 
-    // Show flexible row limit selector automatically when CSV has > 24 valid rows
+    // Show flexible row limit selector when totalRows > 24, and Auto-Skip X dropdown when active
     if (els.csvLimitRow) {
       els.csvLimitRow.classList.toggle("hidden", totalRows <= 24);
+    }
+    if (els.csvXSkipRow) {
+      els.csvXSkipRow.classList.toggle("hidden", !summary.autoSkipActive);
     }
 
     if (summary.truncated) {
@@ -920,9 +926,10 @@
     return cols;
   }
 
-  function computeClientXLabelCount(n) {
+  function computeClientXLabelCount(n, maxX) {
     if (n <= 24) return n;
-    var step = Math.ceil((n - 1) / 11);
+    var limit = Math.max(2, parseInt(maxX, 10) || 12);
+    var step = Math.ceil((n - 1) / Math.max(1, limit - 1));
     var arr = [];
     for (var idx = 0; idx < n - 1; idx += step) arr.push(idx);
     var lastIdx = n - 1;
@@ -934,7 +941,7 @@
     return arr.length;
   }
 
-  function parseCSVClient(text, requestedColIdx, requestedMaxRows) {
+  function parseCSVClient(text, requestedColIdx, requestedMaxRows, requestedMaxXLabels) {
     var clean = String(text || "").replace(/^\uFEFF/, "");
     var lines = clean.split(/\r?\n/);
 
@@ -1017,7 +1024,7 @@
       totalRows: totalValid,
       truncated: totalValid > data.length,
       autoSkipActive: data.length > 24,
-      xLabelCount: computeClientXLabelCount(data.length)
+      xLabelCount: computeClientXLabelCount(data.length, requestedMaxXLabels)
     };
   }
 
@@ -1241,7 +1248,7 @@
   // ── Actions ──
   async function browseCSV() {
     setStatus("Membuka dialog file CSV...", "working");
-    var res = await callHost("browseCSV", { maxRows: state.maxRows });
+    var res = await callHost("browseCSV", { maxRows: state.maxRows, maxXLabels: state.maxXLabels });
     if (res.cancelled) {
       setStatus("Pemilihan file dibatalkan.", "idle");
       return;
@@ -1259,7 +1266,8 @@
       var res = await callHost("inspectCSV", {
         path: state.csvPath,
         valueColIndex: state.valueColIndex,
-        maxRows: state.maxRows
+        maxRows: state.maxRows,
+        maxXLabels: state.maxXLabels
       });
       if (res.ok) {
         applyLoadedCSV(res, false);
@@ -1268,7 +1276,12 @@
     }
 
     if (state.csvContent) {
-      var parsed = parseCSVClient(state.csvContent, state.valueColIndex, state.maxRows);
+      var parsed = parseCSVClient(
+        state.csvContent,
+        state.valueColIndex,
+        state.maxRows,
+        state.maxXLabels
+      );
       var vals = parsed.data.map(function (d) { return d.nilai; });
       applyLoadedCSV(
         {
@@ -1302,6 +1315,11 @@
     await reinspectCurrentCSV();
   }
 
+  async function handleMaxXLabelsChange() {
+    state.maxXLabels = parseInt(els.csvMaxXLabels.value, 10) || 12;
+    await reinspectCurrentCSV();
+  }
+
   async function handleDroppedFile(file) {
     if (!file) return;
     if (!/\.csv$/i.test(file.name)) {
@@ -1314,7 +1332,8 @@
       var res = await callHost("inspectCSV", {
         path: file.path,
         valueColIndex: 1,
-        maxRows: state.maxRows
+        maxRows: state.maxRows,
+        maxXLabels: state.maxXLabels
       });
       if (res.ok) {
         state.csvContent = "";
@@ -1326,7 +1345,7 @@
     var reader = new FileReader();
     reader.onload = function (ev) {
       var rawText = String(ev.target.result || "");
-      var parsed = parseCSVClient(rawText, 1, state.maxRows);
+      var parsed = parseCSVClient(rawText, 1, state.maxRows, state.maxXLabels);
       var vals = parsed.data.map(function (d) { return d.nilai; });
       applyLoadedCSV(
         {
@@ -1384,6 +1403,7 @@
       csvContent: state.csvPath ? "" : state.csvContent,
       valueColIndex: state.valueColIndex,
       maxRows: state.maxRows,
+      maxXLabels: state.maxXLabels,
       compName: els.compName.value.trim() || "Visualisasi_Data",
       chartTitle: els.chartTitle.value.trim() || "Estimasi Trafik Data Seluler Indonesia",
       minY: els.minY.value.trim(),
@@ -1451,6 +1471,7 @@
       csvContent: state.csvPath ? "" : state.csvContent,
       valueColIndex: state.valueColIndex,
       maxRows: state.maxRows,
+      maxXLabels: state.maxXLabels,
       compName: targetCompName,
       chartTitle: els.chartTitle.value.trim() || "Estimasi Trafik Data Seluler Indonesia",
       minY: els.minY.value.trim(),
@@ -1505,6 +1526,7 @@
       csvContent: state.csvPath ? "" : state.csvContent,
       valueColIndex: state.valueColIndex,
       maxRows: state.maxRows,
+      maxXLabels: state.maxXLabels,
       compName: els.compName.value.trim() || "Visualisasi_Data",
       durAnim: els.durAnim.value,
       prefix: els.valPrefix.value,
@@ -1894,6 +1916,9 @@
     els.csvColSelect.addEventListener("change", handleColumnChange);
     if (els.csvMaxRows) {
       els.csvMaxRows.addEventListener("change", handleMaxRowsChange);
+    }
+    if (els.csvMaxXLabels) {
+      els.csvMaxXLabels.addEventListener("change", handleMaxXLabelsChange);
     }
 
     // Drag & Drop CSV

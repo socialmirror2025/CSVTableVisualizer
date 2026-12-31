@@ -127,6 +127,22 @@
               </div>
             </div>
 
+            <!-- Auto-Skip Max X Labels selector (auto-shown when rowCount > 24) -->
+            <div class="csv-col-row hidden" id="csvXSkipRow">
+              <span class="csv-col-label">Auto-Skip Label X</span>
+              <div class="select-wrap compact">
+                <select id="csvMaxXLabels" aria-label="Pilih jumlah maksimal label X">
+                  <option value="12" selected>12 label</option>
+                  <option value="14">14 label</option>
+                  <option value="16">16 label</option>
+                  <option value="18">18 label</option>
+                </select>
+                <svg class="select-arrow" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="6 9 12 15 18 9" />
+                </svg>
+              </div>
+            </div>
+
             <!-- Auto-skip / Truncation notice -->
             <div class="notice-pill hidden" id="csvTruncateNotice"></div>
           </div>

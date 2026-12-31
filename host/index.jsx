@@ -331,11 +331,18 @@ $.global.CSVTableVisualizer = (function () {
     return Math.max(2, Math.min(HARD_MAX_ROWS, n));
   }
 
-  function parseCSV(text, requestedColIdx, requestedMaxRows) {
+  function resolveMaxXLabels(requested) {
+    var n = parseInt(requested, 10);
+    if (isNaN(n) || n < 2) return MAX_AUTO_X_LABELS;
+    return Math.max(2, Math.min(48, n));
+  }
+
+  function parseCSV(text, requestedColIdx, requestedMaxRows, requestedMaxXLabels) {
     if (!text) {
       return {
         data: [], headers: [], valueColIndex: 1,
-        totalRows: 0, maxRows: HARD_MAX_ROWS, truncated: false, autoSkipCount: 0
+        totalRows: 0, maxRows: HARD_MAX_ROWS, truncated: false,
+        autoSkipActive: false, xLabelCount: 0, maxXLabels: MAX_AUTO_X_LABELS
       };
     }
 
@@ -353,7 +360,8 @@ $.global.CSVTableVisualizer = (function () {
     if (headerIdx === -1) {
       return {
         data: [], headers: [], valueColIndex: 1,
-        totalRows: 0, maxRows: HARD_MAX_ROWS, truncated: false, autoSkipCount: 0
+        totalRows: 0, maxRows: HARD_MAX_ROWS, truncated: false,
+        autoSkipActive: false, xLabelCount: 0, maxXLabels: MAX_AUTO_X_LABELS
       };
     }
 
@@ -371,6 +379,7 @@ $.global.CSVTableVisualizer = (function () {
     if (headerCount > 1 && valCol >= headerCount) valCol = 1;
 
     var effectiveMax = resolveEffectiveMaxRows(requestedMaxRows);
+    var effectiveMaxX = resolveMaxXLabels(requestedMaxXLabels);
     var data = [];
     var totalValid = 0;
 
@@ -401,7 +410,7 @@ $.global.CSVTableVisualizer = (function () {
 
     var xIndices =
       data.length > AUTO_SKIP_THRESHOLD
-        ? computeSampleIndices(data.length, MAX_AUTO_X_LABELS)
+        ? computeSampleIndices(data.length, effectiveMaxX)
         : computeSampleIndices(data.length, data.length);
 
     return {
@@ -410,6 +419,7 @@ $.global.CSVTableVisualizer = (function () {
       valueColIndex: valCol,
       totalRows: totalValid,
       maxRows: effectiveMax,
+      maxXLabels: effectiveMaxX,
       truncated: totalValid > data.length,
       autoSkipActive: data.length > AUTO_SKIP_THRESHOLD,
       xLabelCount: xIndices.length
@@ -1144,7 +1154,7 @@ $.global.CSVTableVisualizer = (function () {
     }
   }
 
-  function buildXAxisLabels(comp, data) {
+  function buildXAxisLabels(comp, data, maxXLabels) {
     // Always rebuild when called; auto-skips X labels cleanly when data.length > 24
     removeLayersWithPrefix(comp, "XLabel_");
     removeLayersWithPrefix(comp, "Grid_VLine_");
@@ -1154,9 +1164,10 @@ $.global.CSVTableVisualizer = (function () {
     marker.enabled = false;
 
     var m = getLayoutMetrics(comp);
+    var effectiveMaxX = resolveMaxXLabels(maxXLabels);
     var pickedIndices =
       data.length > AUTO_SKIP_THRESHOLD
-        ? computeSampleIndices(data.length, MAX_AUTO_X_LABELS)
+        ? computeSampleIndices(data.length, effectiveMaxX)
         : computeSampleIndices(data.length, data.length);
 
     var harusRotasi =
@@ -2015,8 +2026,8 @@ $.global.CSVTableVisualizer = (function () {
     return comps;
   }
 
-  function buildCSVSummary(filePath, fileName, rawText, valueColIndex, maxRows) {
-    var parsed = parseCSV(rawText, valueColIndex, maxRows);
+  function buildCSVSummary(filePath, fileName, rawText, valueColIndex, maxRows, maxXLabels) {
+    var parsed = parseCSV(rawText, valueColIndex, maxRows, maxXLabels);
     var data = parsed.data;
     var minV = null;
     var maxV = null;
@@ -2044,6 +2055,7 @@ $.global.CSVTableVisualizer = (function () {
       rowCount: data.length,
       totalRows: parsed.totalRows,
       maxRows: parsed.maxRows,
+      maxXLabels: parsed.maxXLabels,
       truncated: parsed.truncated,
       autoSkipActive: parsed.autoSkipActive,
       xLabelCount: parsed.xLabelCount,
@@ -2069,7 +2081,9 @@ $.global.CSVTableVisualizer = (function () {
         f.open("r");
         var rawText = f.read();
         f.close();
-        return stringifyJSON(buildCSVSummary(f.fsName, decodeURI(f.name), rawText, 1, params.maxRows));
+        return stringifyJSON(
+          buildCSVSummary(f.fsName, decodeURI(f.name), rawText, 1, params.maxRows, params.maxXLabels)
+        );
       } catch (e) {
         return stringifyJSON({ ok: false, message: "Gagal membaca CSV: " + e.message });
       }
@@ -2087,7 +2101,14 @@ $.global.CSVTableVisualizer = (function () {
         var rawText = f.read();
         f.close();
         return stringifyJSON(
-          buildCSVSummary(f.fsName, decodeURI(f.name), rawText, params.valueColIndex, params.maxRows)
+          buildCSVSummary(
+            f.fsName,
+            decodeURI(f.name),
+            rawText,
+            params.valueColIndex,
+            params.maxRows,
+            params.maxXLabels
+          )
         );
       } catch (e) {
         return stringifyJSON({ ok: false, message: "Gagal memproses CSV: " + e.message });
@@ -2715,16 +2736,17 @@ $.global.CSVTableVisualizer = (function () {
         var ctrlLayer = getOrCreateControlLayer(comp, defaultBarW);
         var meta = readBuildMeta(ctrlLayer);
 
+        var effectiveMaxX = resolveMaxXLabels(params.maxXLabels);
         var dimSig = comp.width + "x" + comp.height;
         var xIdxForSig =
           data.length > AUTO_SKIP_THRESHOLD
-            ? computeSampleIndices(data.length, MAX_AUTO_X_LABELS)
+            ? computeSampleIndices(data.length, effectiveMaxX)
             : computeSampleIndices(data.length, data.length);
         var xLabelNames = [];
         for (var xi = 0; xi < xIdxForSig.length; xi++) {
           xLabelNames.push(xIdxForSig[xi] + ":" + data[xIdxForSig[xi]].tanggal);
         }
-        var xSig = dimSig + "|" + data.length + "|" + xLabelNames.join("|");
+        var xSig = dimSig + "|" + data.length + "|" + effectiveMaxX + "|" + xLabelNames.join("|");
         var ySig = dimSig + "|" + bounds.min + "|" + bounds.max + "|" + bounds.gridRows;
 
         addBackground(comp);
@@ -2734,7 +2756,7 @@ $.global.CSVTableVisualizer = (function () {
         // Only rebuild X/Y labels, grids, Baseline, and Tracking_HLine when missing or when data/bounds/dimensions actually changed.
         var hasXAxis = hasLayerWithPrefix(comp, "XLabel_") && hasLayerWithPrefix(comp, "Grid_VLine_");
         if (!hasXAxis || meta.xSig !== xSig) {
-          buildXAxisLabels(comp, data);
+          buildXAxisLabels(comp, data, effectiveMaxX);
           meta.xSig = xSig;
         }
 
@@ -2756,6 +2778,7 @@ $.global.CSVTableVisualizer = (function () {
         if (params.csvPath) meta.csvPath = params.csvPath;
         meta.valueColIndex = parsed.valueColIndex;
         meta.maxRows = params.maxRows !== undefined ? params.maxRows : 0;
+        meta.maxXLabels = effectiveMaxX;
         writeBuildMeta(ctrlLayer, meta);
 
         var msg = "";
@@ -2993,16 +3016,19 @@ $.global.CSVTableVisualizer = (function () {
 
         var ctrlLayer = getOrCreateControlLayer(comp, defaultBarW);
 
+        var effectiveMaxX = resolveMaxXLabels(
+          params.maxXLabels !== undefined ? params.maxXLabels : meta.maxXLabels
+        );
         var dimSig = comp.width + "x" + comp.height;
         var xIdxForSig =
           data.length > AUTO_SKIP_THRESHOLD
-            ? computeSampleIndices(data.length, MAX_AUTO_X_LABELS)
+            ? computeSampleIndices(data.length, effectiveMaxX)
             : computeSampleIndices(data.length, data.length);
         var xLabelNames = [];
         for (var xi = 0; xi < xIdxForSig.length; xi++) {
           xLabelNames.push(xIdxForSig[xi] + ":" + data[xIdxForSig[xi]].tanggal);
         }
-        var xSig = dimSig + "|" + data.length + "|" + xLabelNames.join("|");
+        var xSig = dimSig + "|" + data.length + "|" + effectiveMaxX + "|" + xLabelNames.join("|");
         var ySig = dimSig + "|" + bounds.min + "|" + bounds.max + "|" + bounds.gridRows;
 
         addBackground(comp);
@@ -3013,7 +3039,7 @@ $.global.CSVTableVisualizer = (function () {
 
         var hasXAxis = hasLayerWithPrefix(comp, "XLabel_") && hasLayerWithPrefix(comp, "Grid_VLine_");
         if (!hasXAxis || meta.xSig !== xSig) {
-          buildXAxisLabels(comp, data);
+          buildXAxisLabels(comp, data, effectiveMaxX);
           meta.xSig = xSig;
           rebuiltX = true;
         }
@@ -3144,6 +3170,7 @@ $.global.CSVTableVisualizer = (function () {
         if (effectivePath) meta.csvPath = effectivePath;
         meta.valueColIndex = parsed.valueColIndex;
         meta.maxRows = effectiveMaxRows !== undefined ? effectiveMaxRows : 0;
+        meta.maxXLabels = effectiveMaxX;
         writeBuildMeta(ctrlLayer, meta);
 
         addBackground(comp);
