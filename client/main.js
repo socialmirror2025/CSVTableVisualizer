@@ -27,6 +27,8 @@
     comps: [],
     pendingDeleteComp: "",
     sampledFont: null,
+    fontHistory: [],
+    lastDetectedFontSig: "",
     fontLiveDetected: false,
     fontTargets: {
       title: true,
@@ -145,7 +147,7 @@
 
     fontDetectBadge: document.getElementById("fontDetectBadge"),
     fontPreviewBox: document.getElementById("fontPreviewBox"),
-    fontDisplayName: document.getElementById("fontDisplayName"),
+    fontHistorySelect: document.getElementById("fontHistorySelect"),
     fontSourceLayer: document.getElementById("fontSourceLayer"),
     fontTargetChips: document.querySelectorAll("#fontTargetChips .chip-btn"),
     btnApplyFont: document.getElementById("btnApplyFont"),
@@ -1221,6 +1223,83 @@
     });
   }
 
+  var FONT_HISTORY_STORAGE_KEY = "csvtv_font_history";
+  var MAX_FONT_HISTORY = 20;
+
+  function formatFontDisplayLabel(f) {
+    if (!f || !f.font) return "Belum ada font terdeteksi";
+    var niceName = f.fontFamily || f.font;
+    if (f.fontStyle && niceName.toLowerCase().indexOf(f.fontStyle.toLowerCase()) === -1) {
+      niceName = niceName + " · " + f.fontStyle;
+    }
+    return niceName;
+  }
+
+  function loadFontHistory() {
+    try {
+      var raw = localStorage.getItem(FONT_HISTORY_STORAGE_KEY);
+      if (!raw) return;
+      var parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        state.fontHistory = parsed.filter(function (item) {
+          return item && typeof item.font === "string" && item.font.length > 0;
+        }).slice(0, MAX_FONT_HISTORY);
+        if (state.fontHistory.length > 0 && !state.sampledFont) {
+          state.sampledFont = state.fontHistory[0];
+        }
+      }
+    } catch (e) {}
+  }
+
+  function saveFontHistory() {
+    try {
+      localStorage.setItem(FONT_HISTORY_STORAGE_KEY, JSON.stringify(state.fontHistory));
+    } catch (e) {}
+  }
+
+  function recordFontToHistory(fontObj) {
+    if (!fontObj || !fontObj.font) return;
+    var entry = {
+      font: String(fontObj.font),
+      fontFamily: fontObj.fontFamily ? String(fontObj.fontFamily) : String(fontObj.font),
+      fontStyle: fontObj.fontStyle ? String(fontObj.fontStyle) : "",
+      layerName: fontObj.layerName ? String(fontObj.layerName) : ""
+    };
+
+    var filtered = state.fontHistory.filter(function (item) {
+      return item.font !== entry.font;
+    });
+    filtered.unshift(entry);
+    state.fontHistory = filtered.slice(0, MAX_FONT_HISTORY);
+    saveFontHistory();
+  }
+
+  function renderFontHistoryDropdown() {
+    if (!els.fontHistorySelect) return;
+    els.fontHistorySelect.innerHTML = "";
+
+    if (state.fontHistory.length === 0) {
+      var emptyOpt = document.createElement("option");
+      emptyOpt.value = "";
+      emptyOpt.textContent = "Belum ada font terdeteksi";
+      els.fontHistorySelect.appendChild(emptyOpt);
+      els.fontHistorySelect.disabled = true;
+      return;
+    }
+
+    state.fontHistory.forEach(function (item) {
+      var opt = document.createElement("option");
+      opt.value = item.font;
+      opt.textContent = formatFontDisplayLabel(item);
+      els.fontHistorySelect.appendChild(opt);
+    });
+
+    els.fontHistorySelect.disabled = false;
+    if (state.sampledFont && state.sampledFont.font) {
+      els.fontHistorySelect.value = state.sampledFont.font;
+    }
+  }
+
   function updateFontCardUI() {
     if (!els.fontPreviewBox) return;
     var f = state.sampledFont;
@@ -1230,28 +1309,27 @@
       state.fontTargets.yLabel ||
       state.fontTargets.valueIndikator;
 
+    renderFontHistoryDropdown();
+
     if (f && f.font) {
-      var niceName = f.fontFamily || f.font;
-      if (f.fontStyle && niceName.toLowerCase().indexOf(f.fontStyle.toLowerCase()) === -1) {
-        niceName = niceName + " · " + f.fontStyle;
-      }
       els.fontPreviewBox.classList.add("has-font");
-      els.fontDisplayName.textContent = niceName;
-      els.fontDisplayName.title = f.font;
-      els.fontSourceLayer.textContent = "Dari layer: " + (f.layerName || "Text") + " (" + f.font + ")";
-      els.fontSourceLayer.title = els.fontSourceLayer.textContent;
+      if (els.fontHistorySelect) els.fontHistorySelect.title = f.font;
+      var srcText = f.layerName
+        ? "Dari layer: " + f.layerName + " (" + f.font + ")"
+        : "Riwayat font (" + f.font + ")";
+      els.fontSourceLayer.textContent = srcText;
+      els.fontSourceLayer.title = srcText;
 
       if (state.fontLiveDetected) {
         els.fontDetectBadge.textContent = "Terdeteksi";
         els.fontDetectBadge.classList.remove("subtle");
       } else {
-        els.fontDetectBadge.textContent = "Tersimpan";
+        els.fontDetectBadge.textContent = "Riwayat (" + state.fontHistory.length + ")";
         els.fontDetectBadge.classList.add("subtle");
       }
     } else {
       els.fontPreviewBox.classList.remove("has-font");
-      els.fontDisplayName.textContent = "Belum ada font terdeteksi";
-      els.fontDisplayName.title = "";
+      if (els.fontHistorySelect) els.fontHistorySelect.title = "";
       els.fontSourceLayer.textContent = "Pilih 1 layer teks di Timeline lalu arahkan kursor ke panel";
       els.fontDetectBadge.textContent = "Pilih Teks";
       els.fontDetectBadge.classList.add("subtle");
@@ -1459,9 +1537,17 @@
     state.isPluginComp = !!res.isPluginComp;
 
     if (res.selectedTextFont && res.selectedTextFont.font) {
-      state.sampledFont = res.selectedTextFont;
-      state.fontLiveDetected = true;
+      var detSig = (res.selectedTextFont.layerName || "") + "|" + res.selectedTextFont.font;
+      if (detSig !== state.lastDetectedFontSig) {
+        state.lastDetectedFontSig = detSig;
+        state.sampledFont = res.selectedTextFont;
+        state.fontLiveDetected = true;
+        recordFontToHistory(res.selectedTextFont);
+      } else {
+        state.fontLiveDetected = !!(state.sampledFont && state.sampledFont.font === res.selectedTextFont.font);
+      }
     } else {
+      state.lastDetectedFontSig = "";
       state.fontLiveDetected = false;
     }
 
@@ -1774,7 +1860,8 @@
       durAnim: els.durAnim.value,
       prefix: els.valPrefix.value,
       suffix: els.valSuffix.value,
-      decimals: state.decimals
+      decimals: state.decimals,
+      font: (state.sampledFont && state.sampledFont.font) ? state.sampledFont.font : ""
     };
 
     var res;
@@ -2055,6 +2142,23 @@
         });
       });
     });
+
+    // Font History dropdown selector
+    if (els.fontHistorySelect) {
+      els.fontHistorySelect.addEventListener("change", function () {
+        var chosenFont = els.fontHistorySelect.value;
+        if (!chosenFont) return;
+        for (var i = 0; i < state.fontHistory.length; i++) {
+          if (state.fontHistory[i].font === chosenFont) {
+            state.sampledFont = state.fontHistory[i];
+            state.fontLiveDetected = false;
+            updateFontCardUI();
+            setStatus("Font aktif: " + formatFontDisplayLabel(state.sampledFont), "idle");
+            break;
+          }
+        }
+      });
+    }
 
     // Font target chips & Apply Font button
     Array.prototype.forEach.call(els.fontTargetChips, function (chip) {
@@ -2509,6 +2613,8 @@
   // ── Init ──
   function init() {
     syncHostTheme();
+    loadFontHistory();
+    updateFontCardUI();
     updateRatioLockUI();
     updateTimingSummary();
     updateIndicatorPreview();

@@ -332,6 +332,16 @@
               </div>
             </div>
           </div>
+
+          <div class="card-footer-action">
+            <button type="button" class="btn-secondary btn-full" id="btnValueIndikator" disabled>
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M12 2H2v10l9.29 9.29c.94.94 2.48.94 3.42 0l6.58-6.58c.94-.94.94-2.48 0-3.42L12 2Z" />
+                <path d="M7 7h.01" />
+              </svg>
+              <span>Value Indikator</span>
+            </button>
+          </div>
         </section>
       </div>
 
@@ -899,7 +909,14 @@
           <div class="font-preview-box" id="fontPreviewBox">
             <div class="font-glyph" aria-hidden="true">Aa</div>
             <div class="font-info">
-              <span class="font-name" id="fontDisplayName">Belum ada font terdeteksi</span>
+              <div class="font-select-wrap">
+                <select id="fontHistorySelect" class="font-history-select" aria-label="Pilih font dari riwayat" disabled>
+                  <option value="">Belum ada font terdeteksi</option>
+                </select>
+                <svg class="font-select-arrow" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="6 9 12 15 18 9" />
+                </svg>
+              </div>
               <span class="font-source" id="fontSourceLayer">Pilih 1 layer teks di Timeline lalu arahkan kursor ke panel</span>
             </div>
           </div>
@@ -945,24 +962,14 @@
         </button>
       </div>
 
-      <div class="grid-2">
-        <button type="button" class="btn-secondary" id="btnValueIndikator" disabled>
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 2H2v10l9.29 9.29c.94.94 2.48.94 3.42 0l6.58-6.58c.94-.94.94-2.48 0-3.42L12 2Z" />
-            <path d="M7 7h.01" />
-          </svg>
-          <span>Value Indikator</span>
-        </button>
-
-        <button type="button" class="btn-secondary js-track-toggle" id="btnTrackCenter">
-          <span class="track-dot" aria-hidden="true"></span>
-          <svg class="track-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
-            <circle cx="12" cy="12" r="3" />
-            <path d="M3 12h4m10 0h4M12 3v4m0 10v4" />
-          </svg>
-          <span class="js-track-label">Tracking</span>
-        </button>
-      </div>
+      <button type="button" class="btn-secondary btn-full js-track-toggle" id="btnTrackCenter">
+        <span class="track-dot" aria-hidden="true"></span>
+        <svg class="track-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3" />
+          <path d="M3 12h4m10 0h4M12 3v4m0 10v4" />
+        </svg>
+        <span class="js-track-label">Tracking</span>
+      </button>
     </section>
 
     <!-- Vertical Resize Handle for Docked Daftar Komposisi Panel -->

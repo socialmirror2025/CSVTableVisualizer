@@ -838,8 +838,8 @@ $.global.CSVTableVisualizer = (function () {
     var minYCurve = yBot - maxRatio * yH; // Visual highest peak (smallest pixel Y)
     var maxYCurve = yBot - minRatio * yH; // Visual lowest valley (largest pixel Y)
 
-    // Leave clearance below Chart_Title at top (~92px)
-    var safeTopLimit = Math.max(yTop, 92);
+    // Leave clearance below Chart_Title at top (~112px)
+    var safeTopLimit = Math.max(yTop, 112);
     var spaceAbove = minYCurve - safeTopLimit;
     var spaceBelow = yBot - maxYCurve;
 
@@ -2527,7 +2527,49 @@ $.global.CSVTableVisualizer = (function () {
     return maxRect;
   }
 
-  function buildValueIndikatorManual(comp, data, duration, prefix, suffix, numDecimals) {
+  function resolveActiveCompFont(comp, preferredFont) {
+    var pref = trimStr(preferredFont);
+    if (pref) return pref;
+    if (!comp) return "";
+
+    function readLyrFont(lyr) {
+      if (!lyr) return "";
+      try {
+        var sp = lyr.property("Source Text");
+        if (sp && sp.value && sp.value.font) return String(sp.value.font);
+      } catch (e) {}
+      return "";
+    }
+
+    if (layerExists(comp, "Value_Indikator")) {
+      var vf = readLyrFont(comp.layer("Value_Indikator"));
+      if (vf) return vf;
+    }
+
+    if (layerExists(comp, "Control")) {
+      var meta = readBuildMeta(comp.layer("Control"));
+      if (meta && meta.appliedFont) return String(meta.appliedFont);
+    }
+
+    var fallbackNames = ["YLabel_", "XLabel_", "Chart_Title"];
+    for (var p = 0; p < fallbackNames.length; p++) {
+      var prefix = fallbackNames[p];
+      for (var i = 1; i <= comp.numLayers; i++) {
+        var lyr = comp.layer(i);
+        if (
+          (prefix === "Chart_Title" && lyr.name === "Chart_Title") ||
+          (prefix !== "Chart_Title" && lyr.name.indexOf(prefix) === 0 && lyr.name !== "XLabel_Group_Marker")
+        ) {
+          var f = readLyrFont(lyr);
+          if (f) return f;
+        }
+      }
+    }
+    return "";
+  }
+
+  function buildValueIndikatorManual(comp, data, duration, prefix, suffix, numDecimals, preferredFont) {
+    var activeFont = resolveActiveCompFont(comp, preferredFont);
     removeLayersWithPrefix(comp, "Value_Indikator");
 
     var m = getLayoutMetrics(comp);
@@ -2570,6 +2612,9 @@ $.global.CSVTableVisualizer = (function () {
     var tagTextProp = tagLayer.property("Source Text");
     var tagTextVal = tagTextProp.value;
     tagTextVal.resetCharStyle();
+    if (activeFont) {
+      try { tagTextVal.font = activeFont; } catch (eIndFont) {}
+    }
     tagTextVal.fontSize = 24;
     tagTextVal.fillColor = [1, 1, 1];
     tagTextVal.justification = justif;
@@ -2663,7 +2708,7 @@ $.global.CSVTableVisualizer = (function () {
       var tp = existingLayer.property("Source Text").value;
       tp.text = titleText;
       existingLayer.property("Source Text").setValue(tp);
-      existingLayer.property("Transform").property("Position").setValue([comp.width / 2, 50]);
+      existingLayer.property("Transform").property("Position").setValue([comp.width / 2, 70]);
       return;
     }
     var titleLayer = comp.layers.addText(titleText);
@@ -2674,7 +2719,7 @@ $.global.CSVTableVisualizer = (function () {
     tp2.fillColor = [1, 1, 1];
     tp2.justification = ParagraphJustification.CENTER_JUSTIFY;
     titleLayer.property("Source Text").setValue(tp2);
-    titleLayer.property("Transform").property("Position").setValue([comp.width / 2, 50]);
+    titleLayer.property("Transform").property("Position").setValue([comp.width / 2, 70]);
   }
 
   function addBackground(comp) {
@@ -3421,6 +3466,13 @@ $.global.CSVTableVisualizer = (function () {
           } catch (eAnchor) {}
         }
 
+        if (updatedCount > 0 && layerExists(comp, "Control")) {
+          var fCtrl = comp.layer("Control");
+          var fMeta = readBuildMeta(fCtrl);
+          fMeta.appliedFont = fontName;
+          writeBuildMeta(fCtrl, fMeta);
+        }
+
         app.endUndoGroup();
         undoStarted = false;
 
@@ -3811,7 +3863,7 @@ $.global.CSVTableVisualizer = (function () {
         app.beginUndoGroup("CSVTableVisualizer: Add Value Indikator");
         undoStarted = true;
 
-        buildValueIndikatorManual(comp, data, durAnim, prefix, suffix, numDecimals);
+        buildValueIndikatorManual(comp, data, durAnim, prefix, suffix, numDecimals, params.font);
         organizeLayers(comp);
 
         if (layerExists(comp, "Control")) {
