@@ -180,8 +180,8 @@ $.global.CSVTableVisualizer = (function () {
   function getLayoutMetrics(comp) {
     var w = comp.width;
     var h = comp.height;
-    var padX = Math.min(120, Math.max(64, Math.round(w * 0.11)));
-    var padY = Math.min(120, Math.max(72, Math.round(h * 0.11)));
+    var padX = Math.min(120, Math.max(64, Math.round(w * 0.115)));
+    var padY = Math.min(120, Math.max(72, Math.round(h * 0.115)));
     var chartMarginX = Math.min(40, Math.max(16, Math.round((w - padX * 2) * 0.04)));
     var gridW = w - padX * 2;
     var chartW = Math.max(20, gridW - chartMarginX * 2);
@@ -728,9 +728,47 @@ $.global.CSVTableVisualizer = (function () {
     ensureTrackingHLineDash(ctrlLayer);
   }
 
+  function ensureMarginSliders(ctrlLayer, comp) {
+    var m = getLayoutMetrics(comp);
+    var defs = [
+      { name: "Margin Left", val: m.padX },
+      { name: "Margin Right", val: m.padX },
+      { name: "Margin Top", val: m.padY },
+      { name: "Margin Bottom", val: m.padY }
+    ];
+    for (var i = 0; i < defs.length; i++) {
+      var fx = getEffectSafe(ctrlLayer, defs[i].name);
+      if (!fx) {
+        fx = ctrlLayer.property("Effects").addProperty("ADBE Slider Control");
+        fx.name = defs[i].name;
+        fx.property("Slider").setValue(defs[i].val);
+      }
+    }
+  }
+
+  // Reusable AE expression header for dynamic pixel margin layout calculation
+  var MARGIN_EXPR_HEADER =
+    "var _ctrl = thisComp.layer('Control');\n" +
+    "var _mL = Math.max(0, _ctrl.effect('Margin Left')('Slider'));\n" +
+    "var _mR = Math.max(0, _ctrl.effect('Margin Right')('Slider'));\n" +
+    "var _mT = Math.max(0, _ctrl.effect('Margin Top')('Slider'));\n" +
+    "var _mB = Math.max(0, _ctrl.effect('Margin Bottom')('Slider'));\n" +
+    "var _ax = thisComp.width / 2;\n" +
+    "var _ay = thisComp.height / 2;\n" +
+    "var _x0 = _mL;\n" +
+    "var _x1 = Math.max(_mL + 40, thisComp.width - _mR);\n" +
+    "var _cPad = Math.min(40, (_x1 - _x0) * 0.04);\n" +
+    "var _cStart = _x0 + _cPad;\n" +
+    "var _cEnd = Math.max(_cStart + 10, _x1 - _cPad);\n" +
+    "var _cW = _cEnd - _cStart;\n" +
+    "var _yTop = _mT;\n" +
+    "var _yBot = Math.max(_mT + 40, thisComp.height - _mB);\n" +
+    "var _yH = _yBot - _yTop;\n";
+
   function readControlValues(comp) {
     if (!comp || !layerExists(comp, "Control")) return null;
     var ctrl = comp.layer("Control");
+    var m = getLayoutMetrics(comp);
     var defaultTrackX = Math.round(comp.width * 0.45);
 
     function readSlider(name, fallback) {
@@ -771,6 +809,10 @@ $.global.CSVTableVisualizer = (function () {
       barSize: readSlider("Bar size", 24),
       xLabelSize: readSlider("X Label Size", 100),
       yLabelSize: readSlider("Y Label Size", 100),
+      marginLeft: readSlider("Margin Left", m.padX),
+      marginRight: readSlider("Margin Right", m.padX),
+      marginTop: readSlider("Margin Top", m.padY),
+      marginBottom: readSlider("Margin Bottom", m.padY),
       yLabelTrackX: readSlider("Y Label Track X", defaultTrackX),
       trackingHLine: readCheckbox("Tracking H-Line", false),
       trackingHLineSize: readSlider("Tracking H-Line Size", 1.5),
@@ -790,6 +832,7 @@ $.global.CSVTableVisualizer = (function () {
       ctrlLayer.label = 11;
       ensureTrackXSlider(ctrlLayer, comp);
       ensureAllTrackingHLineEffects(ctrlLayer);
+      ensureMarginSliders(ctrlLayer, comp);
     } else {
       ctrlLayer = comp.layers.addNull();
       ctrlLayer.name = "Control";
@@ -818,6 +861,8 @@ $.global.CSVTableVisualizer = (function () {
       var fxYLabelSize = ctrlLayer.property("Effects").addProperty("ADBE Slider Control");
       fxYLabelSize.name = "Y Label Size";
       fxYLabelSize.property("Slider").setValue(100);
+
+      ensureMarginSliders(ctrlLayer, comp);
 
       var fxYTrackX = ctrlLayer.property("Effects").addProperty("ADBE Slider Control");
       fxYTrackX.name = "Y Label Track X";
@@ -881,6 +926,12 @@ $.global.CSVTableVisualizer = (function () {
       gs.outTangents = [[0, 0], [0, 0]];
       gs.closed = false;
       gp.property("Path").setValue(gs);
+      gp.property("Path").expression =
+        "try {\n" +
+        MARGIN_EXPR_HEADER +
+        "var _y = _yBot - (" + ratio.toFixed(6) + ") * _yH;\n" +
+        "createPath([[_x0 - _ax, _y - _ay], [_x1 - _ax, _y - _ay]], [], [], false);\n" +
+        "} catch(e) { value; }";
 
       var gstroke = ggc.addProperty("ADBE Vector Graphic - Stroke");
       gstroke.property("Color").setValue([0.5, 0.5, 0.5, 1]);
@@ -909,6 +960,17 @@ $.global.CSVTableVisualizer = (function () {
       txtLayer.property("Transform").property("Anchor Point").setValue(newAnchor);
 
       txtLayer.property("Transform").property("Position").setValue([m.yLabelX, yAbs]);
+      txtLayer.property("Transform").property("Position").expression =
+        "try {\n" +
+        MARGIN_EXPR_HEADER +
+        "var _y = _yBot - (" + ratio.toFixed(6) + ") * _yH;\n" +
+        "var _x = Math.max(20, _mL - 24);\n" +
+        "try {\n" +
+        "    thisComp.layer('Chart_Mover');\n" +
+        "    _x = _ctrl.effect('Y Label Track X')('Slider');\n" +
+        "} catch(eTrack) {}\n" +
+        "[_x, _y];\n" +
+        "} catch(e) { value; }";
       txtLayer.property("Transform").property("Scale").expression =
         "var s = thisComp.layer('Control').effect('Y Label Size')('Slider');\n[s, s];";
     }
@@ -927,7 +989,8 @@ $.global.CSVTableVisualizer = (function () {
     var harusRotasi = data.length > 12 || (m.chartW / Math.max(1, data.length - 1)) < 70;
 
     for (var i = 0; i < data.length; i++) {
-      var x = m.xStartAbs + (i / (data.length - 1)) * m.chartW;
+      var frac = i / Math.max(1, data.length - 1);
+      var x = m.xStartAbs + frac * m.chartW;
 
       var vGridLayer = comp.layers.addShape();
       vGridLayer.name = "Grid_VLine_" + i;
@@ -945,6 +1008,12 @@ $.global.CSVTableVisualizer = (function () {
       gs.outTangents = [[0, 0], [0, 0]];
       gs.closed = false;
       gp.property("Path").setValue(gs);
+      gp.property("Path").expression =
+        "try {\n" +
+        MARGIN_EXPR_HEADER +
+        "var _x = _cStart + (" + frac.toFixed(6) + ") * _cW;\n" +
+        "createPath([[_x - _ax, _yBot - _ay], [_x - _ax, _yTop - _ay]], [], [], false);\n" +
+        "} catch(e) { value; }";
 
       var gstroke = ggc.addProperty("ADBE Vector Graphic - Stroke");
       gstroke.property("Color").setValue([0.5, 0.5, 0.5, 1]);
@@ -984,6 +1053,12 @@ $.global.CSVTableVisualizer = (function () {
         txtLayer.property("Transform").property("Position").setValue([x, m.yBaseAbs + 26]);
       }
 
+      txtLayer.property("Transform").property("Position").expression =
+        "try {\n" +
+        MARGIN_EXPR_HEADER +
+        "var _x = _cStart + (" + frac.toFixed(6) + ") * _cW;\n" +
+        "[_x, _yBot + 26];\n" +
+        "} catch(e) { value; }";
       txtLayer.property("Transform").property("Scale").expression =
         "var s = thisComp.layer('Control').effect('X Label Size')('Slider');\n[s, s];";
     }
@@ -1008,6 +1083,11 @@ $.global.CSVTableVisualizer = (function () {
     bs.outTangents = [[0, 0], [0, 0]];
     bs.closed = false;
     bp.property("Path").setValue(bs);
+    bp.property("Path").expression =
+      "try {\n" +
+      MARGIN_EXPR_HEADER +
+      "createPath([[_x0 - _ax, _yBot - _ay], [_x1 - _ax, _yBot - _ay]], [], [], false);\n" +
+      "} catch(e) { value; }";
 
     var bstroke = bgc.addProperty("ADBE Vector Graphic - Stroke");
     bstroke.property("Color").setValue([0.4, 0.4, 0.4, 1]);
@@ -1132,9 +1212,12 @@ $.global.CSVTableVisualizer = (function () {
 
     var m = getLayoutMetrics(comp);
     var pts = [];
+    var yRatios = [];
     for (var i = 0; i < data.length; i++) {
+      var yr = (data[i].nilai - bounds.min) / bounds.range;
+      yRatios.push(yr.toFixed(6));
       var x = (m.xStartAbs + (i / (data.length - 1)) * m.chartW) - m.anchorX;
-      var y = (m.yBaseAbs - ((data[i].nilai - bounds.min) / bounds.range) * m.chartH) - m.anchorY;
+      var y = (m.yBaseAbs - yr * m.chartH) - m.anchorY;
       pts.push([x, y]);
     }
 
@@ -1157,6 +1240,19 @@ $.global.CSVTableVisualizer = (function () {
     shape.outTangents = zeroTangents;
     shape.closed = false;
     pathProp.property("Path").setValue(shape);
+    pathProp.property("Path").expression =
+      "try {\n" +
+      MARGIN_EXPR_HEADER +
+      "var _ratios = [" + yRatios.join(",") + "];\n" +
+      "var _n = _ratios.length;\n" +
+      "var _pts = [];\n" +
+      "for (var _i = 0; _i < _n; _i++) {\n" +
+      "    var _px = _cStart + (_i / Math.max(1, _n - 1)) * _cW - _ax;\n" +
+      "    var _py = (_yBot - _ratios[_i] * _yH) - _ay;\n" +
+      "    _pts.push([_px, _py]);\n" +
+      "}\n" +
+      "createPath(_pts, [], [], false);\n" +
+      "} catch(e) { value; }";
 
     var stroke = grpContent.addProperty("ADBE Vector Graphic - Stroke");
     stroke.property("Line Cap").setValue(2);
@@ -1191,11 +1287,12 @@ $.global.CSVTableVisualizer = (function () {
 
     for (var i = 0; i < data.length; i++) {
       try {
+        var frac = i / Math.max(1, data.length - 1);
         var ratio = (data[i].nilai - bounds.min) / bounds.range;
         var clampedRatio = Math.max(0, Math.min(1, ratio));
         var barH = Math.max(4, clampedRatio * m.chartH);
 
-        var xAbs = m.xStartAbs + (i / (data.length - 1)) * m.chartW;
+        var xAbs = m.xStartAbs + frac * m.chartW;
 
         var shapeLayer = comp.layers.addShape();
         shapeLayer.name = "Bar_" + i + "_" + data[i].tanggal;
@@ -1209,7 +1306,23 @@ $.global.CSVTableVisualizer = (function () {
         rectProp.property("Size").setValue([barW, barH]);
         rectProp.property("Position").setValue([0, -(barH / 2)]);
         rectProp.property("Size").expression =
-          "var s = thisComp.layer('Control').effect('Bar size')('Slider');\n[s, value[1]];";
+          "try {\n" +
+          "    var _ctrl = thisComp.layer('Control');\n" +
+          "    var _s = _ctrl.effect('Bar size')('Slider');\n" +
+          "    var _mT = Math.max(0, _ctrl.effect('Margin Top')('Slider'));\n" +
+          "    var _mB = Math.max(0, _ctrl.effect('Margin Bottom')('Slider'));\n" +
+          "    var _yH = Math.max(40, thisComp.height - _mT - _mB);\n" +
+          "    [_s, Math.max(4, (" + clampedRatio.toFixed(6) + ") * _yH)];\n" +
+          "} catch(e) { var s = thisComp.layer('Control').effect('Bar size')('Slider'); [s, value[1]]; }";
+        rectProp.property("Position").expression =
+          "try {\n" +
+          "    var _ctrl = thisComp.layer('Control');\n" +
+          "    var _mT = Math.max(0, _ctrl.effect('Margin Top')('Slider'));\n" +
+          "    var _mB = Math.max(0, _ctrl.effect('Margin Bottom')('Slider'));\n" +
+          "    var _yH = Math.max(40, thisComp.height - _mT - _mB);\n" +
+          "    var _bh = Math.max(4, (" + clampedRatio.toFixed(6) + ") * _yH);\n" +
+          "    [0, -(_bh / 2)];\n" +
+          "} catch(e) { value; }";
 
         var fill = grpContent.addProperty("ADBE Vector Graphic - Fill");
         fill.property("Color").expression =
@@ -1218,6 +1331,11 @@ $.global.CSVTableVisualizer = (function () {
         var layerTransform = shapeLayer.property("Transform");
         layerTransform.property("Anchor Point").setValue([0, 0]);
         layerTransform.property("Position").setValue([xAbs, m.yBaseAbs]);
+        layerTransform.property("Position").expression =
+          "try {\n" +
+          MARGIN_EXPR_HEADER +
+          "[_cStart + (" + frac.toFixed(6) + ") * _cW, _yBot];\n" +
+          "} catch(e) { value; }";
 
         var scProp = layerTransform.property("Scale");
         var delay = (i / Math.max(1, data.length - 1)) * maxDelay;
@@ -1245,14 +1363,12 @@ $.global.CSVTableVisualizer = (function () {
 
     var m = getLayoutMetrics(comp);
 
-    // Precompute comp-space coordinates for standalone fallback when Line_Chart is absent
-    var absPts = [];
+    // Precompute normalized Y ratios for margin-aware standalone fallback when Line_Chart is absent
+    var yRatios = [];
     for (var p = 0; p < data.length; p++) {
-      var px = m.xStartAbs + (p / (data.length - 1)) * m.chartW;
-      var py = m.yBaseAbs - ((data[p].nilai - bounds.min) / bounds.range) * m.chartH;
-      absPts.push("[" + px.toFixed(2) + "," + py.toFixed(2) + "]");
+      yRatios.push(((data[p].nilai - bounds.min) / bounds.range).toFixed(6));
     }
-    var absPtsStr = "[" + absPts.join(",") + "]";
+    var yRatiosStr = "[" + yRatios.join(",") + "]";
 
     var dotLayer = comp.layers.addShape();
     dotLayer.name = "Dot_Cursor";
@@ -1278,22 +1394,25 @@ $.global.CSVTableVisualizer = (function () {
       "    var pt = pathProp.pointOnPath(trimEnd / 100);\n" +
       "    targetLayer.toComp(pt);\n" +
       "} catch(err) {\n" +
-      "    var pts = " + absPtsStr + ";\n" +
+      MARGIN_EXPR_HEADER +
+      "    var ratios = " + yRatiosStr + ";\n" +
       "    var dur = " + duration + ";\n" +
       "    var tNorm = Math.min(1, Math.max(0, time / dur));\n" +
       "    var prog = tNorm * tNorm * (3 - 2 * tNorm);\n" +
-      "    var idxF = prog * (pts.length - 1);\n" +
+      "    var idxF = prog * (ratios.length - 1);\n" +
       "    var i0 = Math.floor(idxF);\n" +
-      "    var i1 = Math.min(pts.length - 1, Math.ceil(idxF));\n" +
+      "    var i1 = Math.min(ratios.length - 1, Math.ceil(idxF));\n" +
       "    var f = idxF - i0;\n" +
-      "    [pts[i0][0] + (pts[i1][0] - pts[i0][0]) * f, pts[i0][1] + (pts[i1][1] - pts[i0][1]) * f];\n" +
+      "    var yr = ratios[i0] + (ratios[i1] - ratios[i0]) * f;\n" +
+      "    [_cStart + prog * _cW, _yBot - yr * _yH];\n" +
       "}";
     posProp.expression = exprCode;
 
     for (var i = 0; i < data.length; i++) {
-      var x = m.xStartAbs + (i / (data.length - 1)) * m.chartW;
-      var y = m.yBaseAbs - ((data[i].nilai - bounds.min) / bounds.range) * m.chartH;
-      var xLocal = x - m.anchorX;
+      var frac = i / Math.max(1, data.length - 1);
+      var yRatio = (data[i].nilai - bounds.min) / bounds.range;
+      var x = m.xStartAbs + frac * m.chartW;
+      var y = m.yBaseAbs - yRatio * m.chartH;
 
       var trailLayer = comp.layers.addShape();
       trailLayer.name = "Trail_" + i;
@@ -1310,17 +1429,24 @@ $.global.CSVTableVisualizer = (function () {
         "thisComp.layer('Control').effect('Dot color')('Color');";
 
       trailLayer.property("Transform").property("Position").setValue([x, y]);
+      trailLayer.property("Transform").property("Position").expression =
+        "try {\n" +
+        MARGIN_EXPR_HEADER +
+        "[_cStart + (" + frac.toFixed(6) + ") * _cW, _yBot - (" + yRatio.toFixed(6) + ") * _yH];\n" +
+        "} catch(e) { value; }";
       trailLayer.inPoint = 0;
 
-      // Sub-pixel accurate trigger: appears the exact frame Line_Chart tip reaches xLocal
+      // Sub-pixel accurate trigger (margin-aware): appears the exact frame Line_Chart tip reaches xLocal
       var opacityProp = trailLayer.property("Transform").property("Opacity");
       var opacityExpr =
         "try {\n" +
+        MARGIN_EXPR_HEADER +
         "    var targetLayer = thisComp.layer('Line_Chart');\n" +
         "    var trimEnd = targetLayer.content('Line').content('Trim Paths 1').end;\n" +
         "    var pathProp = targetLayer.content('Line').content('Path 1').path;\n" +
         "    var pt = pathProp.pointOnPath(trimEnd / 100);\n" +
-        "    (pt[0] >= " + (xLocal - 0.5).toFixed(3) + ") ? 50 : 0;\n" +
+        "    var xLoc = (_cStart + (" + frac.toFixed(6) + ") * _cW) - _ax;\n" +
+        "    (pt[0] >= xLoc - 0.5) ? 50 : 0;\n" +
         "} catch(err) {\n" +
         "    var dur = " + duration + ";\n" +
         "    var tNorm = Math.min(1, Math.max(0, time / dur));\n" +
@@ -1354,18 +1480,18 @@ $.global.CSVTableVisualizer = (function () {
     tagTextVal.justification = ParagraphJustification.CENTER_JUSTIFY;
     tagTextProp.setValue(tagTextVal);
 
-    // Sub-pixel accurate value mapping:
-    // Maps exact X coordinate of pointOnPath(trimEnd/100) to uniform data index,
-    // guaranteeing the displayed number matches the exact polyline height at every frame.
+    // Sub-pixel accurate value mapping (margin-aware):
+    // Maps exact X coordinate of pointOnPath(trimEnd/100) to uniform data index using live Margins.
     var d = Math.max(0, Math.min(4, parseInt(numDecimals, 10) || 0));
     tagTextProp.expression =
       "var progress = 0;\n" +
       "try {\n" +
+      MARGIN_EXPR_HEADER +
       "    var targetLayer = thisComp.layer('Line_Chart');\n" +
       "    var trimEnd = targetLayer.content('Line').content('Trim Paths 1').end;\n" +
       "    var pathProp = targetLayer.content('Line').content('Path 1').path;\n" +
       "    var pt = pathProp.pointOnPath(trimEnd / 100);\n" +
-      "    progress = (pt[0] - (" + m.xStartLocal.toFixed(3) + ")) / (" + m.chartW.toFixed(3) + ");\n" +
+      "    progress = (pt[0] - (_cStart - _ax)) / _cW;\n" +
       "    if (progress < 0) progress = 0;\n" +
       "    if (progress > 1) progress = 1;\n" +
       "} catch(err) {\n" +
@@ -1487,9 +1613,13 @@ $.global.CSVTableVisualizer = (function () {
       if (lyr.parent === mover) lyr.parent = null;
       if (lyr.name.indexOf("YLabel_") === 0) {
         var posProp = lyr.property("Transform").property("Position");
-        posProp.expression = "";
-        var currPos = posProp.value;
-        posProp.setValue([m.yLabelX, currPos[1]]);
+        // Preserve dynamic margin-aware expression (it auto-switches back to Margin Left when Chart_Mover is removed).
+        // Only clear legacy non-margin tracking expressions.
+        if (posProp.expression && posProp.expression.indexOf("Margin Left") === -1) {
+          posProp.expression = "";
+          var currPos = posProp.value;
+          posProp.setValue([m.yLabelX, currPos[1]]);
+        }
       }
     }
     mover.remove();
@@ -1534,10 +1664,13 @@ $.global.CSVTableVisualizer = (function () {
 
       if (lName.indexOf("YLabel_") === 0) {
         var posProp = lyr.property("Transform").property("Position");
-        var currPos = posProp.value;
-        var hudX = comp.width * 0.45;
-        posProp.setValue([hudX, currPos[1]]);
-        posProp.expression = yTrackExpr;
+        // Keep unified margin+tracking expression intact; only attach fallback expression on legacy layers
+        if (!posProp.expression || posProp.expression.indexOf("Y Label Track X") === -1) {
+          var currPos = posProp.value;
+          var hudX = comp.width * 0.45;
+          posProp.setValue([hudX, currPos[1]]);
+          posProp.expression = yTrackExpr;
+        }
       }
     }
 
@@ -1688,6 +1821,9 @@ $.global.CSVTableVisualizer = (function () {
         var fx = getEffectSafe(ctrl, effectName);
         if (!fx && effectName === "Y Label Track X") {
           fx = ensureTrackXSlider(ctrl, actC);
+        } else if (!fx && (effectName === "Margin Left" || effectName === "Margin Right" || effectName === "Margin Top" || effectName === "Margin Bottom")) {
+          ensureMarginSliders(ctrl, actC);
+          fx = getEffectSafe(ctrl, effectName);
         } else if (!fx && effectName === "Tracking H-Line Size") {
           fx = ensureTrackingHLineSize(ctrl);
         } else if (!fx && effectName === "Tracking H-Line Color") {
@@ -1796,6 +1932,34 @@ $.global.CSVTableVisualizer = (function () {
           try { app.endUndoGroup(); } catch (err2) {}
         }
         return stringifyJSON({ ok: false, message: "Gagal mengubah control: " + e.message });
+      }
+    },
+
+    resetMargins: function () {
+      var undoStarted = false;
+      try {
+        var target = resolveTargetComp();
+        var actC = target.comp;
+        if (!actC) {
+          return stringifyJSON({ ok: false, message: "Tidak ada komposisi plugin yang terhubung." });
+        }
+        var m = getLayoutMetrics(actC);
+        var ctrl = actC.layer("Control");
+        app.beginUndoGroup("CSVTableVisualizer: Reset Layout Margin");
+        undoStarted = true;
+        ensureMarginSliders(ctrl, actC);
+        getEffectSafe(ctrl, "Margin Left").property("Slider").setValue(m.padX);
+        getEffectSafe(ctrl, "Margin Right").property("Slider").setValue(m.padX);
+        getEffectSafe(ctrl, "Margin Top").property("Slider").setValue(m.padY);
+        getEffectSafe(ctrl, "Margin Bottom").property("Slider").setValue(m.padY);
+        app.endUndoGroup();
+        undoStarted = false;
+        return stringifyJSON(buildStateSnapshot({ message: "Margin dikembalikan ke default (" + m.padX + "×" + m.padY + " px)." }));
+      } catch (e) {
+        if (undoStarted) {
+          try { app.endUndoGroup(); } catch (err2) {}
+        }
+        return stringifyJSON({ ok: false, message: "Gagal reset margin: " + e.message });
       }
     },
 

@@ -92,6 +92,7 @@
     trackingHudCard: document.getElementById("trackingHudCard"),
     trackingControlBody: document.getElementById("trackingControlBody"),
     trackXPresetBtns: document.querySelectorAll("#trackXPresets .preset-btn"),
+    btnResetMargins: document.getElementById("btnResetMargins"),
     chkTrackingHLine: document.getElementById("chkTrackingHLine"),
     hLineStyleBox: document.getElementById("hLineStyleBox"),
     chkHLineDash: document.getElementById("chkHLineDash"),
@@ -114,6 +115,10 @@
     { key: "dotTrailSize", effect: "Dot trail size", rng: "rngDotTrail", num: "numDotTrail" },
     { key: "xLabelSize", effect: "X Label Size", rng: "rngXLabel", num: "numXLabel" },
     { key: "yLabelSize", effect: "Y Label Size", rng: "rngYLabel", num: "numYLabel" },
+    { key: "marginLeft", effect: "Margin Left", rng: "rngMarginLeft", num: "numMarginLeft" },
+    { key: "marginRight", effect: "Margin Right", rng: "rngMarginRight", num: "numMarginRight" },
+    { key: "marginTop", effect: "Margin Top", rng: "rngMarginTop", num: "numMarginTop" },
+    { key: "marginBottom", effect: "Margin Bottom", rng: "rngMarginBottom", num: "numMarginBottom" },
     { key: "yLabelTrackX", effect: "Y Label Track X", rng: "rngYTrackX", num: "numYTrackX" },
     { key: "trackingHLineSize", effect: "Tracking H-Line Size", rng: "rngHLineSize", num: "numHLineSize" }
   ];
@@ -582,11 +587,22 @@
     els.ctrlCompName.textContent = state.activeCompName || "—";
     els.ctrlCompDims.textContent = state.activeCompWidth + "×" + state.activeCompHeight;
 
-    // Update dynamic max for Y Label Track X slider to match active comp width
+    // Update dynamic max for Y Label Track X & Layout Margin sliders to match active comp size
     var rngTrackX = document.getElementById("rngYTrackX");
     var numTrackX = document.getElementById("numYTrackX");
     if (rngTrackX) rngTrackX.max = String(Math.max(100, state.activeCompWidth));
-    if (numTrackX) numTrackX.max = String(Math.max(100, state.activeCompWidth * 2));
+    if (numTrackX) numTrackX.setAttribute("data-max", String(Math.max(100, state.activeCompWidth * 2)));
+
+    var maxMarginX = String(Math.max(120, Math.round(state.activeCompWidth * 0.45)));
+    var maxMarginY = String(Math.max(120, Math.round(state.activeCompHeight * 0.45)));
+    ["rngMarginLeft", "rngMarginRight"].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.max = maxMarginX;
+    });
+    ["rngMarginTop", "rngMarginBottom"].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.max = maxMarginY;
+    });
 
     // Sync sliders & record committed baseline
     SLIDER_MAP.forEach(function (item) {
@@ -1433,6 +1449,21 @@
         commitControlValue("Y Label Track X", "slider", targetX);
       });
     });
+
+    // Reset Layout Margins button
+    if (els.btnResetMargins) {
+      els.btnResetMargins.addEventListener("click", function () {
+        if (!state.isPluginComp) return;
+        callHost("resetMargins").then(function (res) {
+          if (!res.ok) {
+            setStatus(res.message || "Gagal mereset margin.", "error");
+            return;
+          }
+          applyAppStateSnapshot(res);
+          setStatus(res.message, "success");
+        });
+      });
+    }
 
     // Horizontal Tracking Guide Line toggle
     if (els.chkTrackingHLine) {

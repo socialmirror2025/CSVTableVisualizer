@@ -491,6 +491,60 @@
             </div>
           </section>
 
+          <!-- 4. Layout Margin (px) -->
+          <section class="card">
+            <div class="section-head">
+              <span class="section-label">Layout Margin</span>
+              <button type="button" class="text-btn subtle-btn" id="btnResetMargins" title="Kembalikan semua margin ke default">Reset</button>
+            </div>
+
+            <div class="margin-grid">
+              <div class="slider-row compact" data-effect="Margin Left">
+                <div class="slider-top">
+                  <span class="slider-label">Kiri</span>
+                  <div class="slider-val-box">
+                    <input type="text" class="slider-num" id="numMarginLeft" data-math="true" data-min="0" data-max="3000" data-int="true" inputmode="decimal" autocomplete="off" value="120" />
+                    <span class="slider-unit">px</span>
+                  </div>
+                </div>
+                <input type="range" class="slider-range" id="rngMarginLeft" min="0" max="860" step="2" value="120" />
+              </div>
+
+              <div class="slider-row compact" data-effect="Margin Right">
+                <div class="slider-top">
+                  <span class="slider-label">Kanan</span>
+                  <div class="slider-val-box">
+                    <input type="text" class="slider-num" id="numMarginRight" data-math="true" data-min="0" data-max="3000" data-int="true" inputmode="decimal" autocomplete="off" value="120" />
+                    <span class="slider-unit">px</span>
+                  </div>
+                </div>
+                <input type="range" class="slider-range" id="rngMarginRight" min="0" max="860" step="2" value="120" />
+              </div>
+
+              <div class="slider-row compact" data-effect="Margin Top">
+                <div class="slider-top">
+                  <span class="slider-label">Atas</span>
+                  <div class="slider-val-box">
+                    <input type="text" class="slider-num" id="numMarginTop" data-math="true" data-min="0" data-max="3000" data-int="true" inputmode="decimal" autocomplete="off" value="120" />
+                    <span class="slider-unit">px</span>
+                  </div>
+                </div>
+                <input type="range" class="slider-range" id="rngMarginTop" min="0" max="480" step="2" value="120" />
+              </div>
+
+              <div class="slider-row compact" data-effect="Margin Bottom">
+                <div class="slider-top">
+                  <span class="slider-label">Bawah</span>
+                  <div class="slider-val-box">
+                    <input type="text" class="slider-num" id="numMarginBottom" data-math="true" data-min="0" data-max="3000" data-int="true" inputmode="decimal" autocomplete="off" value="120" />
+                    <span class="slider-unit">px</span>
+                  </div>
+                </div>
+                <input type="range" class="slider-range" id="rngMarginBottom" min="0" max="480" step="2" value="120" />
+              </div>
+            </div>
+          </section>
+
           <!-- 4. Tracking HUD (Dedicated YLabel X Controller) -->
           <section class="card tracking-card" id="trackingHudCard">
             <div class="section-head">
