@@ -23,6 +23,7 @@
     activeCompWidth: 1920,
     activeCompHeight: 1080,
     isPluginComp: false,
+    hasIndicator: false,
     trackingActive: false,
     comps: [],
     pendingDeleteComp: "",
@@ -96,6 +97,7 @@
     btnGenerate: document.getElementById("btnGenerate"),
     btnUpdateComp: document.getElementById("btnUpdateComp"),
     btnValueIndikator: document.getElementById("btnValueIndikator"),
+    btnValueIndikatorLabel: document.getElementById("btnValueIndikatorLabel"),
     trackToggleButtons: document.querySelectorAll(".js-track-toggle"),
 
     compDock: document.getElementById("compDock"),
@@ -163,7 +165,33 @@
 
     loadingOverlay: document.getElementById("loadingOverlay"),
     loadingTitle: document.getElementById("loadingTitle"),
-    loadingSub: document.getElementById("loadingSub")
+    loadingSub: document.getElementById("loadingSub"),
+
+    // Custom AE-Style Pro Color Picker
+    cpOverlay: document.getElementById("colorPickerOverlay"),
+    cpModal: document.getElementById("colorPickerModal"),
+    cpTitle: document.getElementById("cpTitle"),
+    cpCloseBtn: document.getElementById("cpCloseBtn"),
+    cpSvArea: document.getElementById("cpSvArea"),
+    cpSvThumb: document.getElementById("cpSvThumb"),
+    cpHueBar: document.getElementById("cpHueBar"),
+    cpHueThumb: document.getElementById("cpHueThumb"),
+    cpSwatchOld: document.getElementById("cpSwatchOld"),
+    cpSwatchNew: document.getElementById("cpSwatchNew"),
+    cpEyedropperBtn: document.getElementById("cpEyedropperBtn"),
+    cpEyedropperLabel: document.getElementById("cpEyedropperLabel"),
+    cpH: document.getElementById("cpH"),
+    cpS: document.getElementById("cpS"),
+    cpB: document.getElementById("cpB"),
+    cpR: document.getElementById("cpR"),
+    cpG: document.getElementById("cpG"),
+    cpBlue: document.getElementById("cpBlue"),
+    cpHex: document.getElementById("cpHex"),
+    cpPasteBtn: document.getElementById("cpPasteBtn"),
+    cpCopyBtn: document.getElementById("cpCopyBtn"),
+    cpHint: document.getElementById("cpHint"),
+    cpCancelBtn: document.getElementById("cpCancelBtn"),
+    cpOkBtn: document.getElementById("cpOkBtn")
   };
 
   // Control descriptor mappings (100% of Control layer effects)
@@ -334,6 +362,28 @@
     els.btnUpdateComp.disabled = !canUpdate;
   }
 
+  function updateIndicatorActionButton() {
+    if (!els.btnValueIndikator) return;
+    var isUpdate = state.isPluginComp && state.hasIndicator;
+    var canRun = !state.busy && (!!state.csvPath || !!state.csvContent || isUpdate);
+
+    els.btnValueIndikator.disabled = !canRun;
+    els.btnValueIndikator.classList.toggle("is-update-mode", isUpdate);
+    els.btnValueIndikator.title = isUpdate
+      ? "Perbarui format Value Indikator saja tanpa generate ulang layer grafik"
+      : "Tambahkan layer Value Indikator ke komposisi aktif";
+
+    if (els.btnValueIndikatorLabel) {
+      els.btnValueIndikatorLabel.textContent = isUpdate
+        ? "Update Value Indikator"
+        : "Tambah Value Indikator";
+    }
+    var iconAdd = els.btnValueIndikator.querySelector(".icon-ind-add");
+    var iconUpd = els.btnValueIndikator.querySelector(".icon-ind-update");
+    if (iconAdd) iconAdd.classList.toggle("hidden", isUpdate);
+    if (iconUpd) iconUpd.classList.toggle("hidden", !isUpdate);
+  }
+
   function setBusy(isBusy, label) {
     state.busy = isBusy;
     els.btnGenerate.disabled = isBusy;
@@ -341,7 +391,7 @@
     Array.prototype.forEach.call(els.trackToggleButtons, function (btn) {
       btn.disabled = isBusy;
     });
-    els.btnValueIndikator.disabled = isBusy || (!state.csvPath && !state.csvContent);
+    updateIndicatorActionButton();
 
     var icon = els.btnGenerate.querySelector(".btn-icon");
     var spinner = els.btnGenerate.querySelector(".spinner");
@@ -973,7 +1023,7 @@
 
       renderSparkline(state.csvData);
       updateIndicatorPreview();
-      els.btnValueIndikator.disabled = false;
+      updateIndicatorActionButton();
       setStatus(
         "CSV dimuat: " + state.csvFileName + " (" + rowCount + " baris · Skala Auto).",
         "success"
@@ -1569,6 +1619,7 @@
     state.activeCompWidth = res.activeCompWidth || 1920;
     state.activeCompHeight = res.activeCompHeight || 1080;
     state.isPluginComp = !!res.isPluginComp;
+    state.hasIndicator = !!(res.isPluginComp && res.controls && res.controls.hasIndicator);
 
     if (res.selectedTextFont && res.selectedTextFont.font) {
       var detSig = (res.selectedTextFont.layerName || "") + "|" + res.selectedTextFont.font;
@@ -1594,6 +1645,7 @@
     updateFontCardUI();
     renderCompsList(res.comps);
     updateUpdateButtonState();
+    updateIndicatorActionButton();
   }
 
   async function syncOnPanelFocus() {
@@ -1870,19 +1922,23 @@
   }
 
   async function handleAddValueIndikator() {
-    if (!state.csvPath && !state.csvContent) {
+    var isUpdate = state.isPluginComp && state.hasIndicator;
+    if (!state.csvPath && !state.csvContent && !isUpdate) {
       setStatus("Pilih file CSV terlebih dahulu.", "error");
       return;
     }
 
     resolveMathInput(els.durAnim);
 
-    setBusy(true, "Menambahkan...");
+    setBusy(true, isUpdate ? "Memperbarui..." : "Menambahkan...");
     showLoadingScreen(
-      "Menambahkan Value Indikator",
-      "Mohon menunggu, sedang membuat indikator nilai di After Effects..."
+      isUpdate ? "Memperbarui Value Indikator" : "Menambahkan Value Indikator",
+      "Mohon menunggu, sedang memperbarui indikator nilai tanpa menyentuh grafik..."
     );
-    setStatus("Menambahkan Value Indikator, mohon menunggu...", "working");
+    setStatus(
+      (isUpdate ? "Memperbarui" : "Menambahkan") + " Value Indikator, mohon menunggu...",
+      "working"
+    );
 
     await waitForNextPaint();
 
@@ -2068,7 +2124,9 @@
       });
     });
 
-    // Color pickers: swatch preview only while picking, commit once on change/close/blur
+    // Custom AE-Style Pro Color Picker wiring for ALL 10 color controls
+    bindProColorPicker();
+
     COLOR_MAP.forEach(function (item) {
       var inp = document.getElementById(item.input);
       var swatch = document.getElementById(item.swatch);
@@ -2077,25 +2135,21 @@
 
       if (swatch) swatch.style.backgroundColor = inp.value;
 
-      inp.addEventListener("focus", function () {
-        state.isAdjustingControl = true;
-      });
+      function handleOpenColorTile(e) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (inp.disabled || !state.isPluginComp) return;
+        var tile = inp.closest ? inp.closest(".color-tile") : inp.parentNode;
+        var nameEl = tile ? tile.querySelector(".color-name") : null;
+        var label = nameEl ? nameEl.textContent : item.effect;
+        openProColorPicker(item, label, inp.value);
+      }
 
-      inp.addEventListener("input", function () {
-        if (swatch) swatch.style.backgroundColor = inp.value;
-        if (hexEl) hexEl.textContent = inp.value.toUpperCase();
-      });
-
-      inp.addEventListener("change", function () {
-        state.isAdjustingControl = false;
-        if (swatch) swatch.style.backgroundColor = inp.value;
-        if (hexEl) hexEl.textContent = inp.value.toUpperCase();
-        commitControlValue(item.effect, "color", inp.value);
-      });
-
-      inp.addEventListener("blur", function () {
-        state.isAdjustingControl = false;
-        commitControlValue(item.effect, "color", inp.value);
+      inp.addEventListener("click", handleOpenColorTile);
+      inp.addEventListener("keydown", function (e) {
+        if (e.key === "Enter" || e.key === " ") {
+          handleOpenColorTile(e);
+        }
       });
     });
 
@@ -2660,6 +2714,690 @@
 
     window.addEventListener("resize", function () {
       applyDockHeight(els.compDock.getBoundingClientRect().height, false);
+    });
+  }
+
+  // ============================================================
+  // CUSTOM AE-STYLE PRO COLOR PICKER (HSB, RGB, Eyedropper, HEX)
+  // ============================================================
+  var cpState = {
+    open: false,
+    item: null,
+    initialHex: "#40c4ff",
+    h: 199,
+    s: 75,
+    b: 100,
+    sampling: false,
+    eyedropperProc: null
+  };
+
+  function clampNum(v, lo, hi) {
+    if (isNaN(v)) return lo;
+    return v < lo ? lo : (v > hi ? hi : v);
+  }
+
+  function hexToRgbObj(hexStr) {
+    var clean = String(hexStr || "").replace(/[^0-9a-fA-F]/g, "");
+    if (clean.length === 3) {
+      clean = clean[0] + clean[0] + clean[1] + clean[1] + clean[2] + clean[2];
+    }
+    if (clean.length < 6) return { r: 64, g: 196, b: 255 };
+    return {
+      r: parseInt(clean.slice(0, 2), 16),
+      g: parseInt(clean.slice(2, 4), 16),
+      b: parseInt(clean.slice(4, 6), 16)
+    };
+  }
+
+  function rgbObjToHex(r, g, b) {
+    function to2(n) {
+      var s = clampNum(Math.round(n), 0, 255).toString(16);
+      return s.length < 2 ? "0" + s : s;
+    }
+    return "#" + to2(r) + to2(g) + to2(b);
+  }
+
+  function hsbToRgbObj(h, s, b) {
+    var hh = ((h % 360) + 360) % 360;
+    var ss = clampNum(s, 0, 100) / 100;
+    var vv = clampNum(b, 0, 100) / 100;
+    var c = vv * ss;
+    var x = c * (1 - Math.abs(((hh / 60) % 2) - 1));
+    var m = vv - c;
+    var r1 = 0, g1 = 0, b1 = 0;
+    if (hh < 60) { r1 = c; g1 = x; b1 = 0; }
+    else if (hh < 120) { r1 = x; g1 = c; b1 = 0; }
+    else if (hh < 180) { r1 = 0; g1 = c; b1 = x; }
+    else if (hh < 240) { r1 = 0; g1 = x; b1 = c; }
+    else if (hh < 300) { r1 = x; g1 = 0; b1 = c; }
+    else { r1 = c; g1 = 0; b1 = x; }
+    return {
+      r: Math.round((r1 + m) * 255),
+      g: Math.round((g1 + m) * 255),
+      b: Math.round((b1 + m) * 255)
+    };
+  }
+
+  function rgbObjToHsb(r, g, b, fallbackH) {
+    var rr = clampNum(r, 0, 255) / 255;
+    var gg = clampNum(g, 0, 255) / 255;
+    var bb = clampNum(b, 0, 255) / 255;
+    var max = Math.max(rr, gg, bb);
+    var min = Math.min(rr, gg, bb);
+    var d = max - min;
+
+    var h = fallbackH !== undefined ? fallbackH : 0;
+    if (d > 1e-6) {
+      if (max === rr) h = 60 * (((gg - bb) / d) % 6);
+      else if (max === gg) h = 60 * (((bb - rr) / d) + 2);
+      else h = 60 * (((rr - gg) / d) + 4);
+      if (h < 0) h += 360;
+    }
+    var s = max === 0 ? 0 : (d / max) * 100;
+    var v = max * 100;
+    return { h: h, s: s, b: v };
+  }
+
+  // Parses clipboard or typed color string, automatically stripping '#' and whitespace.
+  // Supports: #40C4FF, ##40c4ff, 40c4ff, 0x40c4ff, #4cf, #40c4ffff, rgb(64, 196, 255)
+  function parseColorClipboardText(raw) {
+    if (raw === null || raw === undefined) return { ok: false };
+    var str = String(raw).trim();
+    if (!str) return { ok: false };
+
+    // Support rgb(r, g, b) or rgba(r, g, b, a)
+    var rgbMatch = /^rgba?\s*\(\s*(\d{1,3})\s*[,\s]\s*(\d{1,3})\s*[,\s]\s*(\d{1,3})/i.exec(str);
+    if (rgbMatch) {
+      var hexFromRgb = rgbObjToHex(
+        parseInt(rgbMatch[1], 10),
+        parseInt(rgbMatch[2], 10),
+        parseInt(rgbMatch[3], 10)
+      );
+      return {
+        ok: true,
+        hex: hexFromRgb,
+        cleanHex: hexFromRgb.slice(1).toUpperCase(),
+        strippedHash: false
+      };
+    }
+
+    var hadHash = str.indexOf("#") !== -1;
+    var cleaned = str
+      .replace(/#/g, "")
+      .replace(/^0x/i, "")
+      .replace(/\s+/g, "");
+
+    if (/^[0-9a-fA-F]{3}$/.test(cleaned)) {
+      cleaned = cleaned[0] + cleaned[0] + cleaned[1] + cleaned[1] + cleaned[2] + cleaned[2];
+    } else if (/^[0-9a-fA-F]{8}$/.test(cleaned)) {
+      cleaned = cleaned.slice(0, 6);
+    }
+
+    if (!/^[0-9a-fA-F]{6}$/.test(cleaned)) {
+      return { ok: false, cleaned: cleaned, strippedHash: hadHash };
+    }
+
+    return {
+      ok: true,
+      hex: "#" + cleaned.toLowerCase(),
+      cleanHex: cleaned.toUpperCase(),
+      strippedHash: hadHash
+    };
+  }
+
+  function setCpHint(msg, mode) {
+    if (!els.cpHint) return;
+    els.cpHint.textContent = msg || "Paste dengan atau tanpa # (otomatis dibersihkan)";
+    els.cpHint.classList.toggle("is-ok", mode === "ok");
+    els.cpHint.classList.toggle("is-err", mode === "err");
+  }
+
+  function renderProColorPicker(skipField) {
+    var rgb = hsbToRgbObj(cpState.h, cpState.s, cpState.b);
+    var hex = rgbObjToHex(rgb.r, rgb.g, rgb.b);
+    var pureHueRgb = hsbToRgbObj(cpState.h, 100, 100);
+    var pureHueHex = rgbObjToHex(pureHueRgb.r, pureHueRgb.g, pureHueRgb.b);
+
+    if (els.cpSvArea) els.cpSvArea.style.backgroundColor = pureHueHex;
+    if (els.cpSvThumb) {
+      els.cpSvThumb.style.left = clampNum(cpState.s, 0, 100) + "%";
+      els.cpSvThumb.style.top = (100 - clampNum(cpState.b, 0, 100)) + "%";
+    }
+    if (els.cpHueThumb) {
+      els.cpHueThumb.style.top = (clampNum(cpState.h, 0, 360) / 360) * 100 + "%";
+    }
+    if (els.cpSwatchNew) {
+      els.cpSwatchNew.style.backgroundColor = hex;
+    }
+
+    if (skipField !== "hsb") {
+      if (els.cpH) els.cpH.value = String(Math.round(cpState.h) % 360);
+      if (els.cpS) els.cpS.value = String(Math.round(cpState.s));
+      if (els.cpB) els.cpB.value = String(Math.round(cpState.b));
+    }
+    if (skipField !== "rgb") {
+      if (els.cpR) els.cpR.value = String(rgb.r);
+      if (els.cpG) els.cpG.value = String(rgb.g);
+      if (els.cpBlue) els.cpBlue.value = String(rgb.b);
+    }
+    if (skipField !== "hex" && els.cpHex) {
+      els.cpHex.value = hex.slice(1).toUpperCase();
+    }
+
+    // Live swatch preview on the underlying Live Control tile (does NOT commit to AE until OK)
+    if (cpState.item) {
+      var swatch = document.getElementById(cpState.item.swatch);
+      var hexEl = document.getElementById(cpState.item.hex);
+      if (swatch) swatch.style.backgroundColor = hex;
+      if (hexEl) hexEl.textContent = hex.toUpperCase();
+    }
+  }
+
+  function setProColorFromHex(hexStr, skipField) {
+    var rgb = hexToRgbObj(hexStr);
+    var hsb = rgbObjToHsb(rgb.r, rgb.g, rgb.b, cpState.h);
+    cpState.h = hsb.h;
+    cpState.s = hsb.s;
+    cpState.b = hsb.b;
+    renderProColorPicker(skipField);
+  }
+
+  function stopWindowsEyedropper() {
+    if (cpState.eyedropperProc) {
+      try { cpState.eyedropperProc.kill(); } catch (e) {}
+      cpState.eyedropperProc = null;
+    }
+    cpState.sampling = false;
+    if (els.cpEyedropperBtn) els.cpEyedropperBtn.classList.remove("is-sampling");
+    if (els.cpEyedropperLabel) els.cpEyedropperLabel.textContent = "Pipet";
+  }
+
+  function openProColorPicker(item, label, currentHex) {
+    if (!els.cpOverlay) return;
+    stopWindowsEyedropper();
+    state.isAdjustingControl = true;
+    cpState.open = true;
+    cpState.item = item;
+    cpState.initialHex = (currentHex || "#40c4ff").toLowerCase();
+
+    if (els.cpTitle) els.cpTitle.textContent = "Warna · " + (label || item.effect);
+    if (els.cpSwatchOld) els.cpSwatchOld.style.backgroundColor = cpState.initialHex;
+
+    setProColorFromHex(cpState.initialHex);
+    setCpHint("Paste dengan atau tanpa # (otomatis dibersihkan)", "");
+    els.cpOverlay.classList.remove("hidden");
+  }
+
+  function closeProColorPicker(applyChange) {
+    if (!cpState.open) return;
+    stopWindowsEyedropper();
+
+    var item = cpState.item;
+    var rgb = hsbToRgbObj(cpState.h, cpState.s, cpState.b);
+    var finalHex = applyChange ? rgbObjToHex(rgb.r, rgb.g, rgb.b) : cpState.initialHex;
+
+    cpState.open = false;
+    cpState.item = null;
+    state.isAdjustingControl = false;
+    if (els.cpOverlay) els.cpOverlay.classList.add("hidden");
+
+    if (item) {
+      var inp = document.getElementById(item.input);
+      var swatch = document.getElementById(item.swatch);
+      var hexEl = document.getElementById(item.hex);
+      if (inp) inp.value = finalHex;
+      if (swatch) swatch.style.backgroundColor = finalHex;
+      if (hexEl) hexEl.textContent = finalHex.toUpperCase();
+
+      if (applyChange) {
+        commitControlValue(item.effect, "color", finalHex);
+      }
+    }
+  }
+
+  function readClipboardTextUniversal() {
+    if (navigator.clipboard && typeof navigator.clipboard.readText === "function") {
+      return navigator.clipboard.readText().catch(function () {
+        return readClipboardViaNode();
+      });
+    }
+    return Promise.resolve(readClipboardViaNode());
+  }
+
+  function readClipboardViaNode() {
+    try {
+      if (typeof require === "function") {
+        var cp = require("child_process");
+        var out = cp.execFileSync(
+          "powershell.exe",
+          ["-NoProfile", "-Command", "Get-Clipboard -Raw"],
+          { encoding: "utf8", windowsHide: true, timeout: 2500 }
+        );
+        return String(out || "");
+      }
+    } catch (e) {}
+    return "";
+  }
+
+  function writeClipboardTextUniversal(text) {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      return navigator.clipboard.writeText(text).catch(function () {
+        fallbackCopyText(text);
+      });
+    }
+    fallbackCopyText(text);
+    return Promise.resolve();
+  }
+
+  function fallbackCopyText(text) {
+    try {
+      var ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+    } catch (e) {}
+  }
+
+  function startScreenEyedropper() {
+    if (cpState.sampling) {
+      stopWindowsEyedropper();
+      setCpHint("Pipet dibatalkan.", "");
+      return;
+    }
+
+    var rgbBefore = hsbToRgbObj(cpState.h, cpState.s, cpState.b);
+    var hexBefore = rgbObjToHex(rgbBefore.r, rgbBefore.g, rgbBefore.b);
+
+    // Tier 1: Native Chromium EyeDropper API (if available)
+    if (typeof window.EyeDropper === "function") {
+      cpState.sampling = true;
+      if (els.cpEyedropperBtn) els.cpEyedropperBtn.classList.add("is-sampling");
+      if (els.cpEyedropperLabel) els.cpEyedropperLabel.textContent = "Pilih...";
+      setCpHint("Klik warna di mana saja di layar / Viewer AE (Esc batal)", "");
+
+      var dropper = new window.EyeDropper();
+      dropper
+        .open()
+        .then(function (result) {
+          stopWindowsEyedropper();
+          if (result && result.sRGBHex) {
+            setProColorFromHex(result.sRGBHex);
+            setCpHint("Warna diambil: " + result.sRGBHex.toUpperCase(), "ok");
+          }
+        })
+        .catch(function () {
+          stopWindowsEyedropper();
+          setCpHint("Pipet dibatalkan.", "");
+        });
+      return;
+    }
+
+    // Tier 2: Windows Native DPI-Aware Win32 Screen Pixel Picker via Node.js
+    if (typeof require === "function") {
+      try {
+        var childProc = require("child_process");
+        cpState.sampling = true;
+        if (els.cpEyedropperBtn) els.cpEyedropperBtn.classList.add("is-sampling");
+        if (els.cpEyedropperLabel) els.cpEyedropperLabel.textContent = "Klik Layar";
+        setCpHint("Arahkan ke Viewer AE / layar lalu klik kiri (Esc batal)", "");
+
+        var psScript = [
+          "Add-Type @'",
+          "using System;",
+          "using System.Runtime.InteropServices;",
+          "public class AEPixelPick {",
+          "  [StructLayout(LayoutKind.Sequential)] public struct PT { public int X; public int Y; }",
+          "  [DllImport(\"user32.dll\")] public static extern bool SetProcessDPIAware();",
+          "  [DllImport(\"user32.dll\")] public static extern bool GetCursorPos(out PT pt);",
+          "  [DllImport(\"user32.dll\")] public static extern short GetAsyncKeyState(int vKey);",
+          "  [DllImport(\"user32.dll\")] public static extern IntPtr GetDC(IntPtr hWnd);",
+          "  [DllImport(\"user32.dll\")] public static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);",
+          "  [DllImport(\"gdi32.dll\")] public static extern uint GetPixel(IntPtr hdc, int x, int y);",
+          "}",
+          "'@",
+          "[void][AEPixelPick]::SetProcessDPIAware()",
+          "while (([AEPixelPick]::GetAsyncKeyState(0x01) -band 0x8000) -ne 0) { Start-Sleep -Milliseconds 15 }",
+          "$lastHex = ''",
+          "for ($t = 0; $t -lt 1800; $t++) {",
+          "  if (([AEPixelPick]::GetAsyncKeyState(0x1B) -band 0x8000) -ne 0) { [Console]::WriteLine('CANCEL'); break }",
+          "  $pt = New-Object AEPixelPick+PT",
+          "  [void][AEPixelPick]::GetCursorPos([ref]$pt)",
+          "  $dc = [AEPixelPick]::GetDC([IntPtr]::Zero)",
+          "  $px = [AEPixelPick]::GetPixel($dc, $pt.X, $pt.Y)",
+          "  [void][AEPixelPick]::ReleaseDC([IntPtr]::Zero, $dc)",
+          "  $r = $px -band 0xFF; $g = ($px -shr 8) -band 0xFF; $b = ($px -shr 16) -band 0xFF",
+          "  $hx = ('#{0:X2}{1:X2}{2:X2}' -f $r, $g, $b)",
+          "  if (([AEPixelPick]::GetAsyncKeyState(0x01) -band 0x8000) -ne 0) { [Console]::WriteLine('PICK:' + $hx); break }",
+          "  if ($hx -ne $lastHex) { $lastHex = $hx; [Console]::WriteLine('LIVE:' + $hx) }",
+          "  Start-Sleep -Milliseconds 25",
+          "}"
+        ].join("\n");
+
+        var encodedPs = Buffer.from(psScript, "utf16le").toString("base64");
+        var proc = childProc.spawn(
+          "powershell.exe",
+          ["-NoProfile", "-STA", "-EncodedCommand", encodedPs],
+          { windowsHide: true }
+        );
+        cpState.eyedropperProc = proc;
+
+        var buf = "";
+        var picked = false;
+        proc.stdout.on("data", function (chunk) {
+          buf += String(chunk || "");
+          var lines = buf.split(/\r?\n/);
+          buf = lines.pop() || "";
+          lines.forEach(function (line) {
+            var s = line.trim();
+            if (s.indexOf("LIVE:#") === 0) {
+              setProColorFromHex(s.slice(5));
+            } else if (s.indexOf("PICK:#") === 0) {
+              picked = true;
+              var chosen = s.slice(5);
+              stopWindowsEyedropper();
+              setProColorFromHex(chosen);
+              setCpHint("Warna diambil: " + chosen.toUpperCase(), "ok");
+            } else if (s === "CANCEL") {
+              stopWindowsEyedropper();
+              setProColorFromHex(hexBefore);
+              setCpHint("Pipet dibatalkan.", "");
+            }
+          });
+        });
+
+        proc.on("close", function () {
+          if (cpState.eyedropperProc === proc) {
+            stopWindowsEyedropper();
+            if (!picked) {
+              setProColorFromHex(hexBefore);
+            }
+          }
+        });
+        return;
+      } catch (eNode) {
+        stopWindowsEyedropper();
+      }
+    }
+
+    setCpHint("Eyedropper tidak tersedia di mode preview browser.", "err");
+  }
+
+  function bindProColorPicker() {
+    if (!els.cpOverlay) return;
+
+    // 2D Saturation / Brightness Drag
+    function updateSvFromEvent(e) {
+      var rect = els.cpSvArea.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      var x = clampNum((e.clientX - rect.left) / rect.width, 0, 1);
+      var y = clampNum((e.clientY - rect.top) / rect.height, 0, 1);
+      cpState.s = x * 100;
+      cpState.b = (1 - y) * 100;
+      renderProColorPicker();
+    }
+
+    var draggingSv = false;
+    els.cpSvArea.addEventListener("pointerdown", function (e) {
+      e.preventDefault();
+      draggingSv = true;
+      if (els.cpSvArea.setPointerCapture) {
+        try { els.cpSvArea.setPointerCapture(e.pointerId); } catch (err) {}
+      }
+      updateSvFromEvent(e);
+    });
+    els.cpSvArea.addEventListener("pointermove", function (e) {
+      if (!draggingSv) return;
+      updateSvFromEvent(e);
+    });
+    function stopSvDrag() { draggingSv = false; }
+    els.cpSvArea.addEventListener("pointerup", stopSvDrag);
+    els.cpSvArea.addEventListener("pointercancel", stopSvDrag);
+
+    // Vertical Hue Bar Drag
+    function updateHueFromEvent(e) {
+      var rect = els.cpHueBar.getBoundingClientRect();
+      if (!rect.height) return;
+      var y = clampNum((e.clientY - rect.top) / rect.height, 0, 1);
+      cpState.h = y * 360;
+      if (cpState.h >= 360) cpState.h = 359.99;
+      renderProColorPicker();
+    }
+
+    var draggingHue = false;
+    els.cpHueBar.addEventListener("pointerdown", function (e) {
+      e.preventDefault();
+      draggingHue = true;
+      if (els.cpHueBar.setPointerCapture) {
+        try { els.cpHueBar.setPointerCapture(e.pointerId); } catch (err) {}
+      }
+      updateHueFromEvent(e);
+    });
+    els.cpHueBar.addEventListener("pointermove", function (e) {
+      if (!draggingHue) return;
+      updateHueFromEvent(e);
+    });
+    function stopHueDrag() { draggingHue = false; }
+    els.cpHueBar.addEventListener("pointerup", stopHueDrag);
+    els.cpHueBar.addEventListener("pointercancel", stopHueDrag);
+
+    // Click "Asal" swatch to revert to original color
+    if (els.cpSwatchOld) {
+      els.cpSwatchOld.addEventListener("click", function () {
+        setProColorFromHex(cpState.initialHex);
+        setCpHint("Dikembalikan ke warna asal.", "");
+      });
+    }
+
+    // Eyedropper button
+    if (els.cpEyedropperBtn) {
+      els.cpEyedropperBtn.addEventListener("click", startScreenEyedropper);
+    }
+
+    // HSB numeric inputs (with ArrowUp/ArrowDown nudging + AE math)
+    function syncFromHsbInputs(commitFormat) {
+      var hv = evaluateMathExpr(els.cpH.value);
+      var sv = evaluateMathExpr(els.cpS.value);
+      var bv = evaluateMathExpr(els.cpB.value);
+      if (!isNaN(hv)) cpState.h = ((hv % 360) + 360) % 360;
+      if (!isNaN(sv)) cpState.s = clampNum(sv, 0, 100);
+      if (!isNaN(bv)) cpState.b = clampNum(bv, 0, 100);
+      renderProColorPicker(commitFormat ? "" : "hsb");
+    }
+
+    [
+      { el: els.cpH, min: 0, max: 359, wrap: true },
+      { el: els.cpS, min: 0, max: 100, wrap: false },
+      { el: els.cpB, min: 0, max: 100, wrap: false }
+    ].forEach(function (cfg) {
+      if (!cfg.el) return;
+      cfg.el.addEventListener("input", function () { syncFromHsbInputs(false); });
+      cfg.el.addEventListener("blur", function () { syncFromHsbInputs(true); });
+      cfg.el.addEventListener("keydown", function (e) {
+        if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+          e.preventDefault();
+          var step = e.shiftKey ? 10 : 1;
+          var cur = parseFloat(cfg.el.value) || 0;
+          var next = cur + (e.key === "ArrowUp" ? step : -step);
+          next = cfg.wrap ? ((next % 360) + 360) % 360 : clampNum(next, cfg.min, cfg.max);
+          cfg.el.value = String(Math.round(next));
+          syncFromHsbInputs(true);
+        } else if (e.key === "Enter") {
+          e.preventDefault();
+          syncFromHsbInputs(true);
+        }
+      });
+    });
+
+    // RGB numeric inputs (with ArrowUp/ArrowDown nudging + AE math)
+    function syncFromRgbInputs(commitFormat) {
+      var rv = evaluateMathExpr(els.cpR.value);
+      var gv = evaluateMathExpr(els.cpG.value);
+      var bv = evaluateMathExpr(els.cpBlue.value);
+      var curRgb = hsbToRgbObj(cpState.h, cpState.s, cpState.b);
+      var nr = !isNaN(rv) ? clampNum(Math.round(rv), 0, 255) : curRgb.r;
+      var ng = !isNaN(gv) ? clampNum(Math.round(gv), 0, 255) : curRgb.g;
+      var nb = !isNaN(bv) ? clampNum(Math.round(bv), 0, 255) : curRgb.b;
+      var hsb = rgbObjToHsb(nr, ng, nb, cpState.h);
+      cpState.h = hsb.h;
+      cpState.s = hsb.s;
+      cpState.b = hsb.b;
+      renderProColorPicker(commitFormat ? "" : "rgb");
+    }
+
+    [els.cpR, els.cpG, els.cpBlue].forEach(function (inp) {
+      if (!inp) return;
+      inp.addEventListener("input", function () { syncFromRgbInputs(false); });
+      inp.addEventListener("blur", function () { syncFromRgbInputs(true); });
+      inp.addEventListener("keydown", function (e) {
+        if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+          e.preventDefault();
+          var step = e.shiftKey ? 10 : 1;
+          var cur = parseFloat(inp.value) || 0;
+          inp.value = String(clampNum(Math.round(cur + (e.key === "ArrowUp" ? step : -step)), 0, 255));
+          syncFromRgbInputs(true);
+        } else if (e.key === "Enter") {
+          e.preventDefault();
+          syncFromRgbInputs(true);
+        }
+      });
+    });
+
+    // HEX input box with automatic '#' elimination on BOTH paste and typing
+    if (els.cpHex) {
+      els.cpHex.addEventListener("paste", function (e) {
+        var rawClip = e.clipboardData ? e.clipboardData.getData("text") : "";
+        if (!rawClip) return;
+        e.preventDefault();
+        var parsed = parseColorClipboardText(rawClip);
+        if (parsed.ok) {
+          els.cpHex.value = parsed.cleanHex;
+          setProColorFromHex(parsed.hex, "hex");
+          setCpHint(
+            parsed.strippedHash
+              ? "Kode ditempel: " + parsed.cleanHex + " (simbol # otomatis dihapus)"
+              : "Kode ditempel: " + parsed.cleanHex,
+            "ok"
+          );
+        } else {
+          var cleanOnly = String(rawClip).replace(/#/g, "").replace(/\s+/g, "").toUpperCase().slice(0, 6);
+          els.cpHex.value = cleanOnly;
+          setCpHint("Format kode warna tidak valid.", "err");
+        }
+      });
+
+      els.cpHex.addEventListener("input", function () {
+        var raw = els.cpHex.value;
+        var hadHash = raw.indexOf("#") !== -1;
+        if (hadHash) {
+          els.cpHex.value = raw.replace(/#/g, "");
+        }
+        var parsed = parseColorClipboardText(els.cpHex.value);
+        if (parsed.ok) {
+          if (els.cpHex.value.length >= 6) {
+            els.cpHex.value = parsed.cleanHex;
+          }
+          setProColorFromHex(parsed.hex, "hex");
+          setCpHint(
+            hadHash ? "Simbol # otomatis dihapus (" + parsed.cleanHex + ")" : "HEX valid: #" + parsed.cleanHex,
+            "ok"
+          );
+        }
+      });
+
+      els.cpHex.addEventListener("blur", function () {
+        var parsed = parseColorClipboardText(els.cpHex.value);
+        if (parsed.ok) {
+          els.cpHex.value = parsed.cleanHex;
+          setProColorFromHex(parsed.hex);
+        } else {
+          renderProColorPicker();
+        }
+      });
+
+      els.cpHex.addEventListener("keydown", function (e) {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          var parsed = parseColorClipboardText(els.cpHex.value);
+          if (parsed.ok) {
+            els.cpHex.value = parsed.cleanHex;
+            setProColorFromHex(parsed.hex);
+            closeProColorPicker(true);
+          } else {
+            setCpHint("Masukkan 6 digit kode HEX yang valid.", "err");
+          }
+        }
+      });
+    }
+
+    // Dedicated Paste Clipboard Button (auto-eliminates '#')
+    if (els.cpPasteBtn) {
+      els.cpPasteBtn.addEventListener("click", function () {
+        readClipboardTextUniversal().then(function (clipText) {
+          var parsed = parseColorClipboardText(clipText);
+          if (!parsed.ok) {
+            setCpHint("Clipboard tidak berisi kode warna HEX / RGB valid.", "err");
+            return;
+          }
+          if (els.cpHex) els.cpHex.value = parsed.cleanHex;
+          setProColorFromHex(parsed.hex);
+          setCpHint(
+            parsed.strippedHash
+              ? "Ditempel: " + parsed.cleanHex + " (simbol # otomatis dihapus)"
+              : "Ditempel dari clipboard: " + parsed.cleanHex,
+            "ok"
+          );
+        });
+      });
+    }
+
+    // Copy HEX Button
+    if (els.cpCopyBtn) {
+      els.cpCopyBtn.addEventListener("click", function () {
+        var rgb = hsbToRgbObj(cpState.h, cpState.s, cpState.b);
+        var clean = rgbObjToHex(rgb.r, rgb.g, rgb.b).slice(1).toUpperCase();
+        writeClipboardTextUniversal(clean).then(function () {
+          setCpHint("Disalin ke clipboard: " + clean, "ok");
+        });
+      });
+    }
+
+    // Footer & Backdrop Close Actions
+    if (els.cpOkBtn) {
+      els.cpOkBtn.addEventListener("click", function () {
+        closeProColorPicker(true);
+      });
+    }
+    if (els.cpCancelBtn) {
+      els.cpCancelBtn.addEventListener("click", function () {
+        closeProColorPicker(false);
+      });
+    }
+    if (els.cpCloseBtn) {
+      els.cpCloseBtn.addEventListener("click", function () {
+        closeProColorPicker(false);
+      });
+    }
+    els.cpOverlay.addEventListener("pointerdown", function (e) {
+      if (e.target === els.cpOverlay) {
+        closeProColorPicker(false);
+      }
+    });
+
+    window.addEventListener("keydown", function (e) {
+      if (!cpState.open) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        if (cpState.sampling) {
+          stopWindowsEyedropper();
+          setCpHint("Pipet dibatalkan.", "");
+        } else {
+          closeProColorPicker(false);
+        }
+      }
     });
   }
 

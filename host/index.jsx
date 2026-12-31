@@ -1165,6 +1165,8 @@ $.global.CSVTableVisualizer = (function () {
     bgLyr.parent = txtLyr;
     bgLyr.property("Transform").property("Anchor Point").setValue([0, 0]);
     bgLyr.property("Transform").property("Position").setValue([0, 0]);
+    bgLyr.property("Transform").property("Scale").setValue([100, 100]);
+    bgLyr.property("Transform").property("Rotation").setValue(0);
 
     var bgc = bgLyr.property("Contents");
     var bgg = bgc.addProperty("ADBE Vector Group");
@@ -2876,10 +2878,14 @@ $.global.CSVTableVisualizer = (function () {
       "try { var s = thisComp.layer('Control').effect('Indicator Size')('Slider'); [s, s]; } catch(e) { value; }";
 
     // Real ShapeLayer background box parented to Value_Indikator
+    // Explicitly reset Scale to [100, 100] AFTER parenting so AE doesn't counter-scale when Indicator Size != 100%
     var bgLayer = comp.layers.addShape();
     bgLayer.name = "Value_Indikator_BG";
     bgLayer.parent = tagLayer;
+    bgLayer.property("Transform").property("Anchor Point").setValue([0, 0]);
     bgLayer.property("Transform").property("Position").setValue([0, 0]);
+    bgLayer.property("Transform").property("Scale").setValue([100, 100]);
+    bgLayer.property("Transform").property("Rotation").setValue(0);
 
     var bgContents = bgLayer.property("Contents");
     var bgGroup = bgContents.addProperty("ADBE Vector Group");
@@ -4099,27 +4105,47 @@ $.global.CSVTableVisualizer = (function () {
           });
         }
 
+        var existingCtrl = layerExists(comp, "Control") ? comp.layer("Control") : null;
+        var meta = readBuildMeta(existingCtrl);
+
+        var hadInd = layerExists(comp, "Value_Indikator");
+        var prevIndVisible = hadInd ? !!comp.layer("Value_Indikator").enabled : true;
         var prevIndPos = null;
-        if (layerExists(comp, "Value_Indikator")) {
+        if (hadInd) {
           try {
             var pVal = comp.layer("Value_Indikator").property("Transform").property("Position").value;
             if (pVal && pVal.length >= 2) prevIndPos = [pVal[0], pVal[1]];
           } catch (eP) {}
         }
 
-        var rawText = readCSVText(params.csvPath, params.csvContent);
+        var effectivePath = params.csvPath || meta.csvPath || "";
+        var rawText = readCSVText(effectivePath, params.csvContent);
         if (rawText === null) {
-          return stringifyJSON({ ok: false, message: "File CSV tidak ditemukan." });
+          return stringifyJSON({
+            ok: false,
+            message: "File CSV tidak ditemukan. Pilih file CSV di tab Generator dahulu."
+          });
         }
 
-        var parsed = parseCSV(rawText, params.valueColIndex, params.maxRows);
+        var effectiveCol =
+          params.csvPath || params.csvContent
+            ? params.valueColIndex
+            : (meta.valueColIndex !== undefined ? meta.valueColIndex : params.valueColIndex);
+        var effectiveMaxRows =
+          params.csvPath || params.csvContent
+            ? params.maxRows
+            : (meta.maxRows !== undefined ? meta.maxRows : params.maxRows);
+
+        var parsed = parseCSV(rawText, effectiveCol, effectiveMaxRows);
         var data = parsed.data;
         if (data.length < 2) {
           return stringifyJSON({ ok: false, message: "Data CSV terlalu sedikit." });
         }
 
         var durAnim = parseFloat(params.durAnim);
-        if (isNaN(durAnim) || durAnim <= 0) durAnim = 4;
+        if (isNaN(durAnim) || durAnim <= 0) {
+          durAnim = getChartAnimDuration(comp, meta);
+        }
 
         var prefix = params.prefix !== undefined ? String(params.prefix) : "";
         var suffix = params.suffix !== undefined ? String(params.suffix) : "";
@@ -4127,7 +4153,11 @@ $.global.CSVTableVisualizer = (function () {
         if (isNaN(numDecimals)) numDecimals = 0;
         numDecimals = Math.max(0, Math.min(4, numDecimals));
 
-        app.beginUndoGroup("CSVTableVisualizer: Add Value Indikator");
+        app.beginUndoGroup(
+          hadInd
+            ? "CSVTableVisualizer: Update Value Indikator"
+            : "CSVTableVisualizer: Add Value Indikator"
+        );
         undoStarted = true;
 
         buildValueIndikatorManual(comp, data, durAnim, prefix, suffix, numDecimals, params.font);
@@ -4135,6 +4165,10 @@ $.global.CSVTableVisualizer = (function () {
           try {
             comp.layer("Value_Indikator").property("Transform").property("Position").setValue(prevIndPos);
           } catch (eRP) {}
+        }
+        if (hadInd && !prevIndVisible) {
+          if (layerExists(comp, "Value_Indikator")) comp.layer("Value_Indikator").enabled = false;
+          if (layerExists(comp, "Value_Indikator_BG")) comp.layer("Value_Indikator_BG").enabled = false;
         }
         organizeLayers(comp);
 
@@ -4144,7 +4178,7 @@ $.global.CSVTableVisualizer = (function () {
           indMeta.indPrefix = prefix;
           indMeta.indSuffix = suffix;
           indMeta.indDecimals = numDecimals;
-          if (params.csvPath) indMeta.csvPath = params.csvPath;
+          if (effectivePath) indMeta.csvPath = effectivePath;
           writeBuildMeta(indCtrl, indMeta);
         }
 
@@ -4153,7 +4187,9 @@ $.global.CSVTableVisualizer = (function () {
 
         return stringifyJSON(
           buildStateSnapshot({
-            message: "Value Indikator + Background Box ditambahkan ke '" + comp.name + "'."
+            message: hadInd
+              ? "Value Indikator pada '" + comp.name + "' berhasil diperbarui."
+              : "Value Indikator + Background Box ditambahkan ke '" + comp.name + "'."
           })
         );
       } catch (err) {
