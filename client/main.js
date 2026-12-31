@@ -72,7 +72,7 @@
     csvMaxXLabels: document.getElementById("csvMaxXLabels"),
     csvTruncateNotice: document.getElementById("csvTruncateNotice"),
 
-    modeButtons: document.querySelectorAll(".mode-item"),
+    modeButtons: document.querySelectorAll("#paneGenerator .mode-item"),
     compName: document.getElementById("compName"),
     chartTitle: document.getElementById("chartTitle"),
     minY: document.getElementById("minY"),
@@ -844,8 +844,9 @@
       value: normalized,
       recordUndo: true
     }).then(function (res) {
-      if (!res.ok && res.message) {
-        setStatus(res.message, "error");
+      if (!res.ok) {
+        delete lastCommittedValues[effectName];
+        if (res.message) setStatus(res.message, "error");
       } else {
         var displayVal =
           type === "color"
@@ -1558,7 +1559,11 @@
 
   // ── Core State Sync (Triggered ONLY by Mouse Enter / Panel Focus — No Polling) ──
   function applyAppStateSnapshot(res) {
+    var prevCompName = state.activeCompName;
     state.activeCompName = res.activeCompName || "";
+    if (prevCompName !== state.activeCompName) {
+      lastCommittedValues = {};
+    }
     state.targetSource = res.targetSource || (res.isPluginComp ? "comp" : "none");
     state.multiSelected = !!res.multiSelected;
     state.activeCompWidth = res.activeCompWidth || 1920;
@@ -1870,6 +1875,8 @@
       return;
     }
 
+    resolveMathInput(els.durAnim);
+
     setBusy(true, "Menambahkan...");
     showLoadingScreen(
       "Menambahkan Value Indikator",
@@ -1885,7 +1892,7 @@
       valueColIndex: state.valueColIndex,
       maxRows: state.maxRows,
       maxXLabels: state.maxXLabels,
-      compName: els.compName.value.trim() || "Visualisasi_Data",
+      compName: els.compName.value.trim() || state.activeCompName || "Visualisasi_Data",
       durAnim: els.durAnim.value,
       prefix: els.valPrefix.value,
       suffix: els.valSuffix.value,

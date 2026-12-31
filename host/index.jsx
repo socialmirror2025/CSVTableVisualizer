@@ -1344,9 +1344,19 @@ $.global.CSVTableVisualizer = (function () {
     var isManualMax = !isNaN(manualMax);
 
     if (isManualMin && isManualMax) {
-      var finalRange = manualMax - manualMin;
-      if (finalRange <= 0) finalRange = 1;
-      return { min: manualMin, max: manualMax, range: finalRange, gridRows: 4 };
+      var mMin = manualMin;
+      var mMax = manualMax;
+      if (mMin > mMax) {
+        var tmp = mMin;
+        mMin = mMax;
+        mMax = tmp;
+      }
+      if (Math.abs(mMax - mMin) < 1e-9) {
+        var padEq = Math.max(1, Math.abs(mMin) * 0.1);
+        mMin -= padEq;
+        mMax += padEq;
+      }
+      return { min: mMin, max: mMax, range: mMax - mMin, gridRows: 4 };
     }
 
     var gridRows = 4;
@@ -1361,6 +1371,7 @@ $.global.CSVTableVisualizer = (function () {
     var niceStep = niceRel * mag;
 
     if (mag >= 1) niceStep = Math.round(niceStep);
+    if (niceStep <= 0) niceStep = 1;
 
     var autoMin = Math.floor(minV / niceStep) * niceStep;
     var autoMax = autoMin + (gridRows * niceStep);
@@ -1372,13 +1383,22 @@ $.global.CSVTableVisualizer = (function () {
 
     var finalMin = isManualMin ? manualMin : autoMin;
     var finalMax = isManualMax ? manualMax : autoMax;
-    var finalRange2 = finalMax - finalMin;
-    if (finalRange2 <= 0) finalRange2 = 1;
+
+    // Guard single-sided manual bound exceeding opposite auto bound
+    if (finalMin >= finalMax) {
+      if (isManualMin && !isManualMax) {
+        finalMax = finalMin + niceStep * 4;
+      } else if (isManualMax && !isManualMin) {
+        finalMin = finalMax - niceStep * 4;
+      } else {
+        finalMax = finalMin + 1;
+      }
+    }
 
     return {
       min: finalMin,
       max: finalMax,
-      range: finalRange2,
+      range: finalMax - finalMin,
       gridRows: (isManualMin || isManualMax) ? 4 : gridRows
     };
   }
@@ -2593,6 +2613,32 @@ $.global.CSVTableVisualizer = (function () {
         "}";
       opacityProp.expression = opacityExpr;
     }
+
+    pruneOrphanedCallouts(comp);
+  }
+
+  function pruneOrphanedCallouts(comp) {
+    if (!comp) return;
+    var orphanIds = [];
+    for (var i = 1; i <= comp.numLayers; i++) {
+      var lyr = comp.layer(i);
+      var m = /^Callout_(\d+)_Line$/.exec(lyr.name);
+      if (!m) continue;
+      var idStr = m[1];
+      try {
+        if (lyr.comment && lyr.comment.indexOf("{") === 0) {
+          var cm = parseJSON(lyr.comment);
+          if (cm && cm.idxA !== undefined && cm.idxB !== undefined) {
+            if (!layerExists(comp, "Trail_" + cm.idxA) || !layerExists(comp, "Trail_" + cm.idxB)) {
+              orphanIds.push(idStr);
+            }
+          }
+        }
+      } catch (e) {}
+    }
+    for (var j = 0; j < orphanIds.length; j++) {
+      removeLayersWithPrefix(comp, "Callout_" + orphanIds[j] + "_");
+    }
   }
 
   function buildIndicatorBgExpressions(bgLayer, fixedW, fixedH, fixedTop) {
@@ -3606,6 +3652,12 @@ $.global.CSVTableVisualizer = (function () {
                   xRect.top
                 ]);
               }
+            } else if (matchKind === "hlLabel") {
+              var hlRect = lyr.sourceRectAtTime(0, false);
+              lyr.property("Transform").property("Anchor Point").setValue([
+                hlRect.left + hlRect.width,
+                hlRect.top + hlRect.height
+              ]);
             } else if (matchKind === "callout") {
               var cRect = lyr.sourceRectAtTime(0, false);
               lyr.property("Transform").property("Anchor Point").setValue([
@@ -4036,14 +4088,23 @@ $.global.CSVTableVisualizer = (function () {
       var undoStarted = false;
       try {
         var params = decodePayload(encodedPayload);
+        var resolvedTarget = resolveTargetComp();
         var compName = trimStr(params.compName) || "Visualisasi_Data";
-        var comp = findCompByName(compName);
+        var comp = resolvedTarget.comp || findCompByName(compName);
 
         if (!comp) {
           return stringifyJSON({
             ok: false,
             message: "Komposisi '" + compName + "' tidak ditemukan. Generate terlebih dahulu."
           });
+        }
+
+        var prevIndPos = null;
+        if (layerExists(comp, "Value_Indikator")) {
+          try {
+            var pVal = comp.layer("Value_Indikator").property("Transform").property("Position").value;
+            if (pVal && pVal.length >= 2) prevIndPos = [pVal[0], pVal[1]];
+          } catch (eP) {}
         }
 
         var rawText = readCSVText(params.csvPath, params.csvContent);
@@ -4070,6 +4131,11 @@ $.global.CSVTableVisualizer = (function () {
         undoStarted = true;
 
         buildValueIndikatorManual(comp, data, durAnim, prefix, suffix, numDecimals, params.font);
+        if (prevIndPos && layerExists(comp, "Value_Indikator")) {
+          try {
+            comp.layer("Value_Indikator").property("Transform").property("Position").setValue(prevIndPos);
+          } catch (eRP) {}
+        }
         organizeLayers(comp);
 
         if (layerExists(comp, "Control")) {
@@ -4174,10 +4240,17 @@ $.global.CSVTableVisualizer = (function () {
 
         var bounds = getChartBounds(data, manualMin, manualMax);
 
-        // Snapshot existing modes, visibility, tracking, and custom fonts BEFORE rebuild
+        // Snapshot existing modes, visibility, tracking, indicator position, and custom fonts BEFORE rebuild
         var prevVis = readChartVisibility(comp);
         var hadIndicator = layerExists(comp, "Value_Indikator");
         var prevIndVisible = hadIndicator ? !!comp.layer("Value_Indikator").enabled : true;
+        var prevIndPos = null;
+        if (hadIndicator) {
+          try {
+            var curIndPos = comp.layer("Value_Indikator").property("Transform").property("Position").value;
+            if (curIndPos && curIndPos.length >= 2) prevIndPos = [curIndPos[0], curIndPos[1]];
+          } catch (eIP) {}
+        }
 
         function readLayerFont(lyr) {
           if (!lyr) return "";
@@ -4188,12 +4261,13 @@ $.global.CSVTableVisualizer = (function () {
           return "";
         }
 
-        var prevFonts = { title: "", xLabel: "", yLabel: "", value: "" };
+        var prevFonts = { title: "", xLabel: "", yLabel: "", hlLabel: "", value: "" };
         for (var fi = 1; fi <= comp.numLayers; fi++) {
           var fl = comp.layer(fi);
           if (!prevFonts.title && fl.name === "Chart_Title") prevFonts.title = readLayerFont(fl);
           else if (!prevFonts.xLabel && fl.name.indexOf("XLabel_") === 0 && fl.name !== "XLabel_Group_Marker") prevFonts.xLabel = readLayerFont(fl);
           else if (!prevFonts.yLabel && fl.name.indexOf("YLabel_") === 0) prevFonts.yLabel = readLayerFont(fl);
+          else if (!prevFonts.hlLabel && (fl.name === "High_Label" || fl.name === "Low_Label")) prevFonts.hlLabel = readLayerFont(fl);
           else if (!prevFonts.value && fl.name === "Value_Indikator") prevFonts.value = readLayerFont(fl);
         }
 
@@ -4236,6 +4310,7 @@ $.global.CSVTableVisualizer = (function () {
 
         var rebuiltX = false;
         var rebuiltY = false;
+        var rebuiltHL = false;
 
         var hasXAxis = hasLayerWithPrefix(comp, "XLabel_");
         if (!hasXAxis || meta.xSig !== xSig) {
@@ -4272,6 +4347,7 @@ $.global.CSVTableVisualizer = (function () {
         if (!hasHL || meta.hlSig !== hlSig) {
           buildHighLowLines(comp, data, bounds, durAnim);
           meta.hlSig = hlSig;
+          rebuiltHL = true;
         }
 
         // Rebuild ALL existing stacked modes simultaneously so everything stays 100% synced
@@ -4309,13 +4385,18 @@ $.global.CSVTableVisualizer = (function () {
         }
 
         if (hadIndicator) {
-          var usePrefix = params.prefix !== undefined && params.prefix !== "" ? String(params.prefix) : (meta.indPrefix !== undefined ? String(meta.indPrefix) : String(params.prefix || ""));
-          var useSuffix = params.suffix !== undefined && params.suffix !== "" ? String(params.suffix) : (meta.indSuffix !== undefined ? String(meta.indSuffix) : String(params.suffix || ""));
+          var usePrefix = params.prefix !== undefined ? String(params.prefix) : (meta.indPrefix !== undefined ? String(meta.indPrefix) : "");
+          var useSuffix = params.suffix !== undefined ? String(params.suffix) : (meta.indSuffix !== undefined ? String(meta.indSuffix) : "");
           var useDec = parseInt(params.decimals, 10);
           if (isNaN(useDec)) useDec = meta.indDecimals !== undefined ? meta.indDecimals : 2;
           useDec = Math.max(0, Math.min(4, useDec));
 
-          buildValueIndikatorManual(comp, data, durAnim, usePrefix, useSuffix, useDec);
+          buildValueIndikatorManual(comp, data, durAnim, usePrefix, useSuffix, useDec, prevFonts.value);
+          if (prevIndPos && layerExists(comp, "Value_Indikator")) {
+            try {
+              comp.layer("Value_Indikator").property("Transform").property("Position").setValue(prevIndPos);
+            } catch (eIndKeep) {}
+          }
           if (!prevIndVisible) {
             if (layerExists(comp, "Value_Indikator")) comp.layer("Value_Indikator").enabled = false;
             if (layerExists(comp, "Value_Indikator_BG")) comp.layer("Value_Indikator_BG").enabled = false;
@@ -4355,6 +4436,9 @@ $.global.CSVTableVisualizer = (function () {
               } else {
                 lyr.property("Transform").property("Anchor Point").setValue([xr.left + xr.width / 2, xr.top]);
               }
+            } else if (kind === "hlLabel") {
+              var hlr = lyr.sourceRectAtTime(0, false);
+              lyr.property("Transform").property("Anchor Point").setValue([hlr.left + hlr.width, hlr.top + hlr.height]);
             } else if (kind === "value" && layerExists(comp, "Value_Indikator_BG")) {
               var nmr = measureIndicatorMaxRect(lyr, lyr.comment || "88.888,88");
               buildIndicatorBgExpressions(comp.layer("Value_Indikator_BG"), nmr.width, nmr.height, nmr.top);
@@ -4377,6 +4461,11 @@ $.global.CSVTableVisualizer = (function () {
               applySavedFont(yl, prevFonts.yLabel, "yLabel");
             }
           }
+        }
+        if (rebuiltHL && (prevFonts.hlLabel || prevFonts.yLabel)) {
+          var hlFont = prevFonts.hlLabel || prevFonts.yLabel;
+          if (layerExists(comp, "High_Label")) applySavedFont(comp.layer("High_Label"), hlFont, "hlLabel");
+          if (layerExists(comp, "Low_Label")) applySavedFont(comp.layer("Low_Label"), hlFont, "hlLabel");
         }
         if (hadIndicator && prevFonts.value && layerExists(comp, "Value_Indikator")) {
           applySavedFont(comp.layer("Value_Indikator"), prevFonts.value, "value");
