@@ -34,6 +34,9 @@
       yLabel: true,
       valueIndikator: true
     },
+    calloutStyle: "u",
+    calloutFormat: "both",
+    calloutState: { ready: false, count: 0, calloutCount: 0, items: [], viaLayer: false },
     lockRatio: true,
     aspectRatio: 1920 / 1080,
     busy: false,
@@ -119,6 +122,20 @@
     highLowStyleBox: document.getElementById("highLowStyleBox"),
     chkHLDash: document.getElementById("chkHLDash"),
     highLowEmptyHint: document.getElementById("highLowEmptyHint"),
+
+    calloutBadge: document.getElementById("calloutBadge"),
+    calloutPreviewBox: document.getElementById("calloutPreviewBox"),
+    calloutPairRow: document.getElementById("calloutPairRow"),
+    calloutPairLabel: document.getElementById("calloutPairLabel"),
+    calloutDiffPreview: document.getElementById("calloutDiffPreview"),
+    calloutHint: document.getElementById("calloutHint"),
+    calloutStyleButtons: document.querySelectorAll("#calloutStyleGroup .seg-btn"),
+    calloutFormatButtons: document.querySelectorAll("#calloutFormatGroup .seg-btn"),
+    btnCreateCallout: document.getElementById("btnCreateCallout"),
+    btnClearCallouts: document.getElementById("btnClearCallouts"),
+    clearCalloutsLabel: document.getElementById("clearCalloutsLabel"),
+    calloutListWrap: document.getElementById("calloutListWrap"),
+    calloutList: document.getElementById("calloutList"),
 
     chkIndVisible: document.getElementById("chkIndVisible"),
     indStyleBody: document.getElementById("indStyleBody"),
@@ -1245,6 +1262,193 @@
     }
   }
 
+  function formatCalloutPreviewText(info, format) {
+    var diff = info.diff;
+    var pct = info.pct;
+    var dec = info.decimals !== undefined ? info.decimals : 2;
+    var sign = diff > 0 ? "+" : (diff < 0 ? "-" : "");
+    var pref = info.prefix !== undefined ? info.prefix : (els.valPrefix ? els.valPrefix.value : "");
+    var suff = info.suffix !== undefined ? info.suffix : (els.valSuffix ? els.valSuffix.value : "");
+    var valPart = sign + pref + formatNumberID(Math.abs(diff), dec) + suff;
+    var pctPart =
+      pct !== null && pct !== undefined && !isNaN(pct)
+        ? sign + formatNumberID(Math.abs(pct), 2) + "%"
+        : "N/A";
+
+    if (format === "value") return valPart;
+    if (format === "percent") return pctPart;
+    return pct !== null && pct !== undefined && !isNaN(pct)
+      ? valPart + " (" + pctPart + ")"
+      : valPart;
+  }
+
+  function updateCalloutCardUI() {
+    if (!els.calloutPreviewBox) return;
+    var info = state.calloutState || { ready: false, count: 0, calloutCount: 0, viaLayer: false };
+
+    // Client-side fallback value enrichment if CSV was drag-dropped (no disk path in meta)
+    var enriched = info;
+    if (info.ready && !info.hasValues && state.csvContent) {
+      var parsed = parseCSVClient(state.csvContent, state.valueColIndex, state.maxRows, state.maxXLabels);
+      if (parsed.data && info.idxA < parsed.data.length && info.idxB < parsed.data.length) {
+        var rowA = parsed.data[info.idxA];
+        var rowB = parsed.data[info.idxB];
+        var diff = rowB.nilai - rowA.nilai;
+        var pct = rowA.nilai !== 0 ? (diff / Math.abs(rowA.nilai)) * 100 : null;
+        enriched = {
+          ready: true,
+          count: 2,
+          idxA: info.idxA,
+          idxB: info.idxB,
+          hasValues: true,
+          labelA: rowA.tanggal,
+          labelB: rowB.tanggal,
+          valA: rowA.nilai,
+          valB: rowB.nilai,
+          diff: diff,
+          pct: pct,
+          isPositive: diff >= 0,
+          prefix: els.valPrefix ? els.valPrefix.value : "",
+          suffix: els.valSuffix ? els.valSuffix.value : "",
+          decimals: state.decimals,
+          calloutCount: info.calloutCount || 0
+        };
+      }
+    }
+
+    var calloutCount = info.calloutCount || 0;
+
+    if (state.isPluginComp && enriched.ready) {
+      els.calloutPreviewBox.classList.add("is-ready");
+      els.calloutPairRow.classList.remove("hidden");
+      els.calloutHint.classList.add("hidden");
+
+      if (enriched.hasValues) {
+        els.calloutPairLabel.textContent = enriched.labelA + " → " + enriched.labelB;
+        els.calloutDiffPreview.textContent = formatCalloutPreviewText(enriched, state.calloutFormat);
+        els.calloutDiffPreview.classList.toggle("is-gain", !!enriched.isPositive);
+        els.calloutDiffPreview.classList.toggle("is-loss", !enriched.isPositive);
+      } else {
+        els.calloutPairLabel.textContent = "Trail_" + enriched.idxA + " → Trail_" + enriched.idxB;
+        els.calloutDiffPreview.textContent = "Siap dihitung dari CSV";
+        els.calloutDiffPreview.classList.remove("is-gain", "is-loss");
+      }
+
+      els.calloutBadge.textContent = "2 Dot Siap";
+      els.calloutBadge.classList.remove("subtle");
+    } else {
+      els.calloutPreviewBox.classList.remove("is-ready");
+      els.calloutPairRow.classList.add("hidden");
+      els.calloutHint.classList.remove("hidden");
+
+      if (info.viaLayer) {
+        els.calloutHint.textContent = "Buka comp ini di Timeline AE lalu pilih 2 layer Trail_*.";
+      } else if (info.count === 1) {
+        els.calloutHint.textContent = "1 dot terpilih — Shift-klik 1 layer Trail_* lagi di Timeline.";
+      } else if (info.count > 2) {
+        els.calloutHint.textContent = "Terpilih " + info.count + " dot — pilih tepat 2 layer Trail_* saja.";
+      } else {
+        els.calloutHint.textContent = "Pilih 2 layer Trail_* di Timeline AE lalu arahkan kursor ke panel.";
+      }
+
+      els.calloutBadge.textContent = calloutCount > 0 ? calloutCount + " aktif" : "Pilih 2 Dot";
+      els.calloutBadge.classList.add("subtle");
+    }
+
+    if (els.btnCreateCallout) {
+      els.btnCreateCallout.disabled = !state.isPluginComp || !enriched.ready || state.busy;
+    }
+    if (els.btnClearCallouts) {
+      els.btnClearCallouts.disabled = !state.isPluginComp || calloutCount <= 0 || state.busy;
+    }
+    if (els.clearCalloutsLabel) {
+      els.clearCalloutsLabel.textContent = calloutCount > 0 ? "Hapus (" + calloutCount + ")" : "Hapus";
+    }
+
+    renderCalloutList(info.items || []);
+  }
+
+  function renderCalloutList(items) {
+    if (!els.calloutListWrap || !els.calloutList) return;
+    if (!state.isPluginComp || !items || items.length === 0) {
+      els.calloutListWrap.classList.add("hidden");
+      els.calloutList.innerHTML = "";
+      return;
+    }
+
+    els.calloutListWrap.classList.remove("hidden");
+    els.calloutList.innerHTML = "";
+
+    items.forEach(function (item) {
+      var row = document.createElement("div");
+      row.className = "callout-item" + (item.isPositive ? "" : " is-loss");
+      row.setAttribute("role", "listitem");
+      row.title = "Klik untuk memilih Callout_" + item.id + "_Line di Timeline AE";
+
+      var main = document.createElement("div");
+      main.className = "callout-item-main";
+
+      var tag = document.createElement("span");
+      tag.className = "callout-style-tag";
+      tag.textContent = item.style === "l" ? "L" : "U";
+      tag.title = item.style === "l" ? "Siku L-Shape" : "Siku U-Bracket";
+      main.appendChild(tag);
+
+      var infoBox = document.createElement("div");
+      infoBox.className = "callout-item-info";
+
+      var valEl = document.createElement("span");
+      valEl.className = "callout-item-val";
+      valEl.textContent = item.text;
+      infoBox.appendChild(valEl);
+
+      var subEl = document.createElement("span");
+      subEl.className = "callout-item-sub";
+      subEl.textContent = "#" + item.id + " · " + item.labelA + " → " + item.labelB;
+      infoBox.appendChild(subEl);
+
+      main.appendChild(infoBox);
+      row.appendChild(main);
+
+      var delBtn = document.createElement("button");
+      delBtn.type = "button";
+      delBtn.className = "callout-del-btn";
+      delBtn.title = "Hapus Callout #" + item.id;
+      delBtn.setAttribute("aria-label", "Hapus Callout #" + item.id);
+      delBtn.innerHTML =
+        '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+        '<polyline points="3 6 5 6 21 6"></polyline>' +
+        '<path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>' +
+        '<path d="M10 11v6"></path><path d="M14 11v6"></path>' +
+        "</svg>";
+
+      delBtn.addEventListener("click", function (e) {
+        e.stopPropagation();
+        if (state.busy) return;
+        setStatus("Menghapus Callout #" + item.id + "...", "working");
+        callHost("deleteCallout", { id: item.id }).then(function (res) {
+          if (!res.ok) {
+            setStatus(res.message || "Gagal menghapus Callout.", "error");
+            return;
+          }
+          applyAppStateSnapshot(res);
+          setStatus(res.message, "idle");
+        });
+      });
+
+      row.appendChild(delBtn);
+
+      row.addEventListener("click", function () {
+        if (state.busy) return;
+        callHost("selectCallout", { id: item.id }).then(function (res) {
+          if (res.ok && res.message) setStatus(res.message, "idle");
+        });
+      });
+
+      els.calloutList.appendChild(row);
+    });
+  }
+
   // ── Core State Sync (Triggered ONLY by Mouse Enter / Panel Focus — No Polling) ──
   function applyAppStateSnapshot(res) {
     state.activeCompName = res.activeCompName || "";
@@ -1261,9 +1465,12 @@
       state.fontLiveDetected = false;
     }
 
+    state.calloutState = res.callout || { ready: false, count: 0, calloutCount: 0, viaLayer: false };
+
     updateTrackingUI(res.trackingActive);
     applyControlValuesToUI(res.controls);
     updateVisibilityUI(res.visibility);
+    updateCalloutCardUI();
     updateFontCardUI();
     renderCompsList(res.comps);
     updateUpdateButtonState();
@@ -1479,6 +1686,7 @@
       controls: res.controls,
       visibility: res.visibility,
       selectedTextFont: res.selectedTextFont,
+      callout: res.callout,
       comps: res.comps
     });
     setStatus(res.message, "success");
@@ -1945,6 +2153,71 @@
       els.chkHLineDash.addEventListener("change", function () {
         if (!state.isPluginComp) return;
         commitControlValue("Tracking H-Line Dash", "checkbox", !!els.chkHLineDash.checked);
+      });
+    }
+
+    // Callout Selisih: Style selector (U-Bracket / L-Shape), Format selector, Create & Clear buttons
+    Array.prototype.forEach.call(els.calloutStyleButtons, function (btn) {
+      btn.addEventListener("click", function () {
+        Array.prototype.forEach.call(els.calloutStyleButtons, function (b) {
+          b.classList.remove("active");
+        });
+        btn.classList.add("active");
+        state.calloutStyle = btn.getAttribute("data-style") || "u";
+      });
+    });
+
+    Array.prototype.forEach.call(els.calloutFormatButtons, function (btn) {
+      btn.addEventListener("click", function () {
+        Array.prototype.forEach.call(els.calloutFormatButtons, function (b) {
+          b.classList.remove("active");
+        });
+        btn.classList.add("active");
+        state.calloutFormat = btn.getAttribute("data-format") || "both";
+        updateCalloutCardUI();
+      });
+    });
+
+    if (els.btnCreateCallout) {
+      els.btnCreateCallout.addEventListener("click", function () {
+        if (!state.isPluginComp || !state.calloutState || !state.calloutState.ready || state.busy) return;
+        setStatus("Membuat Callout Selisih...", "working");
+        callHost("createCallout", {
+          idxA: state.calloutState.idxA,
+          idxB: state.calloutState.idxB,
+          style: state.calloutStyle,
+          format: state.calloutFormat,
+          csvPath: state.csvPath,
+          csvContent: state.csvPath ? "" : state.csvContent,
+          valueColIndex: state.valueColIndex,
+          maxRows: state.maxRows,
+          maxXLabels: state.maxXLabels,
+          prefix: els.valPrefix ? els.valPrefix.value : "",
+          suffix: els.valSuffix ? els.valSuffix.value : "",
+          decimals: state.decimals
+        }).then(function (res) {
+          if (!res.ok) {
+            setStatus(res.message || "Gagal membuat Callout.", "error");
+            return;
+          }
+          applyAppStateSnapshot(res);
+          setStatus(res.message, "success");
+        });
+      });
+    }
+
+    if (els.btnClearCallouts) {
+      els.btnClearCallouts.addEventListener("click", function () {
+        if (!state.isPluginComp || state.busy) return;
+        setStatus("Menghapus semua Callout...", "working");
+        callHost("clearCallouts").then(function (res) {
+          if (!res.ok) {
+            setStatus(res.message || "Gagal menghapus Callout.", "error");
+            return;
+          }
+          applyAppStateSnapshot(res);
+          setStatus(res.message, "idle");
+        });
       });
     }
   }

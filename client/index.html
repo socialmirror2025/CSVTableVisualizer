@@ -814,6 +814,79 @@
               Klik Update di tab Generator untuk menambahkan layer High / Low pada comp lama.
             </p>
           </section>
+
+          <!-- 8. Callout Selisih (2-Dot Smart Orthogonal Connector) -->
+          <section class="card" id="calloutCard">
+            <div class="section-head">
+              <span class="section-label">Callout Selisih</span>
+              <span class="badge subtle" id="calloutBadge">Pilih 2 Dot</span>
+            </div>
+
+            <div class="callout-preview" id="calloutPreviewBox">
+              <div class="callout-pair-row hidden" id="calloutPairRow">
+                <span class="callout-pair" id="calloutPairLabel">Dot A → Dot B</span>
+                <span class="callout-diff" id="calloutDiffPreview">+0</span>
+              </div>
+              <p class="callout-hint" id="calloutHint">
+                Pilih 2 layer Trail_* di Timeline AE lalu arahkan kursor ke panel.
+              </p>
+            </div>
+
+            <div class="field mt-8">
+              <span class="field-label">Gaya Konektor</span>
+              <div class="segmented seg-2" id="calloutStyleGroup" role="radiogroup" aria-label="Gaya Konektor Callout">
+                <button type="button" class="seg-btn seg-with-icon active" data-style="u">
+                  <svg width="13" height="11" viewBox="0 0 16 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M2 10V2.5h12V10" />
+                  </svg>
+                  <span>Siku U-Bracket</span>
+                </button>
+                <button type="button" class="seg-btn seg-with-icon" data-style="l">
+                  <svg width="13" height="11" viewBox="0 0 16 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M2.5 10V2.5H14" />
+                  </svg>
+                  <span>Siku L-Shape</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="field mt-8">
+              <span class="field-label">Format Teks</span>
+              <div class="segmented seg-3" id="calloutFormatGroup" role="radiogroup" aria-label="Format Teks Callout">
+                <button type="button" class="seg-btn active" data-format="both">Nilai + %</button>
+                <button type="button" class="seg-btn" data-format="value">Nilai</button>
+                <button type="button" class="seg-btn" data-format="percent">Persen</button>
+              </div>
+            </div>
+
+            <div class="callout-actions mt-8">
+              <button type="button" class="btn-secondary callout-create-btn" id="btnCreateCallout" disabled>
+                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="5" cy="17" r="2.5" />
+                  <circle cx="19" cy="13" r="2.5" />
+                  <path d="M5 14.5V7h14v3.5" />
+                </svg>
+                <span>Buat Callout</span>
+              </button>
+
+              <button type="button" class="btn-secondary btn-danger-ghost" id="btnClearCallouts" title="Hapus semua layer Callout di comp ini" disabled>
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="3 6 5 6 21 6" />
+                  <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+                </svg>
+                <span id="clearCalloutsLabel">Hapus</span>
+              </button>
+            </div>
+
+            <!-- List of Created Callout Connectors -->
+            <div class="callout-list-wrap hidden" id="calloutListWrap">
+              <div class="callout-list-head">
+                <span class="field-label">Konektor Dibuat</span>
+                <span class="callout-list-hint">Klik untuk pilih layer</span>
+              </div>
+              <div class="callout-list" id="calloutList" role="list" aria-label="Daftar Konektor Callout"></div>
+            </div>
+          </section>
         </div>
 
         <!-- 6. Font Layer Teks (Always accessible so user can sample font from any comp) -->

@@ -645,6 +645,564 @@ $.global.CSVTableVisualizer = (function () {
     };
   }
 
+  function getChartAnimDuration(comp, meta) {
+    if (meta && typeof meta.durAnim === "number" && !isNaN(meta.durAnim) && meta.durAnim > 0) {
+      return meta.durAnim;
+    }
+    try {
+      if (comp && layerExists(comp, "Line_Chart")) {
+        var endProp = comp
+          .layer("Line_Chart")
+          .property("Contents")
+          .property("Line")
+          .property("Contents")
+          .property("ADBE Vector Filter - Trim")
+          .property("End");
+        if (endProp && endProp.numKeys >= 2) {
+          var t2 = endProp.keyTime(2);
+          if (typeof t2 === "number" && !isNaN(t2) && t2 > 0) return t2;
+        }
+      }
+    } catch (e) {}
+    return 4;
+  }
+
+  function listCallouts(comp) {
+    var items = [];
+    if (!comp) return items;
+    for (var i = 1; i <= comp.numLayers; i++) {
+      var lyr = comp.layer(i);
+      var m = /^Callout_(\d+)_Line$/.exec(lyr.name);
+      if (!m) continue;
+      var idNum = parseInt(m[1], 10);
+      var meta = {};
+      try {
+        if (lyr.comment && lyr.comment.indexOf("{") === 0) {
+          meta = parseJSON(lyr.comment) || {};
+        }
+      } catch (e) {}
+
+      var txt = meta.text || "";
+      if (!txt && layerExists(comp, "Callout_" + idNum + "_Text")) {
+        try {
+          txt = String(comp.layer("Callout_" + idNum + "_Text").property("Source Text").value.text || "");
+        } catch (e2) {}
+      }
+      var idxA = meta.idxA !== undefined ? meta.idxA : 0;
+      var idxB = meta.idxB !== undefined ? meta.idxB : 0;
+
+      items.push({
+        id: idNum,
+        idxA: idxA,
+        idxB: idxB,
+        labelA: meta.labelA || ("Dot #" + idxA),
+        labelB: meta.labelB || ("Dot #" + idxB),
+        text: txt || ("Callout #" + idNum),
+        style: meta.style === "l" ? "l" : "u",
+        isPositive: meta.isPositive !== undefined ? !!meta.isPositive : (txt.indexOf("-") !== 0),
+        side: meta.side || "above"
+      });
+    }
+    items.sort(function (a, b) { return a.id - b.id; });
+    return items;
+  }
+
+  function detectSelectedTrailDots(comp, targetSource) {
+    var items = listCallouts(comp);
+    var calloutCount = items.length;
+    if (!comp) {
+      return { ready: false, count: 0, calloutCount: 0, items: [], viaLayer: false };
+    }
+    if (targetSource === "layer") {
+      return { ready: false, count: 0, calloutCount: calloutCount, items: items, viaLayer: true };
+    }
+
+    var matched = [];
+    try {
+      var sel = comp.selectedLayers;
+      if (sel && sel.length > 0) {
+        for (var i = 0; i < sel.length; i++) {
+          var lyr = sel[i];
+          var m = /^Trail_(\d+)$/.exec(lyr.name);
+          if (m) {
+            matched.push({ idx: parseInt(m[1], 10), name: lyr.name });
+          }
+        }
+      }
+    } catch (e) {}
+
+    if (matched.length !== 2) {
+      return {
+        ready: false,
+        count: matched.length,
+        calloutCount: calloutCount,
+        items: items,
+        viaLayer: false
+      };
+    }
+
+    if (matched[0].idx > matched[1].idx) {
+      var tmp = matched[0];
+      matched[0] = matched[1];
+      matched[1] = tmp;
+    }
+
+    var idxA = matched[0].idx;
+    var idxB = matched[1].idx;
+    var res = {
+      ready: true,
+      count: 2,
+      idxA: idxA,
+      idxB: idxB,
+      layerA: matched[0].name,
+      layerB: matched[1].name,
+      hasValues: false,
+      calloutCount: calloutCount,
+      items: items,
+      viaLayer: false
+    };
+
+    try {
+      var ctrl = layerExists(comp, "Control") ? comp.layer("Control") : null;
+      var meta = readBuildMeta(ctrl);
+      if (meta.csvPath) {
+        var rawText = readCSVText(meta.csvPath, "");
+        if (rawText !== null) {
+          var parsed = parseCSV(rawText, meta.valueColIndex, meta.maxRows, meta.maxXLabels);
+          var data = parsed.data;
+          if (idxA < data.length && idxB < data.length) {
+            var valA = data[idxA].nilai;
+            var valB = data[idxB].nilai;
+            var diff = valB - valA;
+            var pct = valA !== 0 ? (diff / Math.abs(valA)) * 100 : null;
+            var dec = meta.indDecimals !== undefined ? parseInt(meta.indDecimals, 10) : NaN;
+            if (isNaN(dec)) {
+              var bothInt = Math.abs(valA - Math.round(valA)) < 1e-6 && Math.abs(valB - Math.round(valB)) < 1e-6;
+              dec = bothInt ? 0 : 2;
+            }
+            res.hasValues = true;
+            res.labelA = data[idxA].tanggal;
+            res.labelB = data[idxB].tanggal;
+            res.valA = valA;
+            res.valB = valB;
+            res.diff = diff;
+            res.pct = pct;
+            res.isPositive = diff >= 0;
+            res.prefix = meta.indPrefix !== undefined ? String(meta.indPrefix) : "";
+            res.suffix = meta.indSuffix !== undefined ? String(meta.indSuffix) : "";
+            res.decimals = Math.max(0, Math.min(4, dec));
+          }
+        }
+      }
+    } catch (e2) {}
+
+    return res;
+  }
+
+  function formatCalloutDiffText(diff, pct, format, prefix, suffix, decimals) {
+    var d = Math.max(0, Math.min(4, parseInt(decimals, 10) || 0));
+    var sign = diff > 0 ? "+" : (diff < 0 ? "-" : "");
+    var pref = String(prefix || "");
+    var suff = String(suffix || "");
+    var valPart = sign + pref + formatCurrency(Math.abs(diff), d) + suff;
+    var pctPart = pct !== null && pct !== undefined && !isNaN(pct)
+      ? sign + formatCurrency(Math.abs(pct), 2) + "%"
+      : "N/A";
+
+    if (format === "value") return valPart;
+    if (format === "percent") return pctPart;
+    return pct !== null && pct !== undefined && !isNaN(pct)
+      ? valPart + " (" + pctPart + ")"
+      : valPart;
+  }
+
+  function computeSmartCalloutPlacement(comp, data, bounds, idxA, idxB) {
+    var ctrlVals = readControlValues(comp);
+    var m = getLayoutMetrics(comp);
+    var mT = ctrlVals ? ctrlVals.marginTop : m.padY;
+    var mB = ctrlVals ? ctrlVals.marginBottom : m.padY;
+
+    var yTop = mT;
+    var yBot = Math.max(mT + 40, comp.height - mB);
+    var yH = yBot - yTop;
+
+    // Scan ALL curve points between idxA..idxB (including intermediate points between snapped dots)
+    var maxRatio = -999999;
+    var minRatio = 999999;
+    for (var i = idxA; i <= idxB; i++) {
+      var yr = (data[i].nilai - bounds.min) / bounds.range;
+      if (yr > maxRatio) maxRatio = yr;
+      if (yr < minRatio) minRatio = yr;
+    }
+
+    var minYCurve = yBot - maxRatio * yH; // Visual highest peak (smallest pixel Y)
+    var maxYCurve = yBot - minRatio * yH; // Visual lowest valley (largest pixel Y)
+
+    // Leave clearance below Chart_Title at top (~92px)
+    var safeTopLimit = Math.max(yTop, 92);
+    var spaceAbove = minYCurve - safeTopLimit;
+    var spaceBelow = yBot - maxYCurve;
+
+    var side = spaceAbove >= spaceBelow ? "above" : "below";
+
+    // Avoid colliding with existing Callout_*_Line ranges on the same side by incrementing tier
+    var usedTiers = {};
+    var spanPad = Math.max(1, Math.round((idxB - idxA) * 0.12));
+    for (var li = 1; li <= comp.numLayers; li++) {
+      var lyr = comp.layer(li);
+      var ln = lyr.name;
+      if (ln.indexOf("Callout_") === 0 && ln.indexOf("_Line") === ln.length - 5) {
+        try {
+          if (lyr.comment && lyr.comment.indexOf("{") === 0) {
+            var cm = parseJSON(lyr.comment);
+            if (cm && cm.side === side) {
+              var overlaps = !(idxB + spanPad < cm.idxA || idxA - spanPad > cm.idxB);
+              if (overlaps) {
+                usedTiers[String(cm.tier || 0)] = true;
+              }
+            }
+          }
+        } catch (eC) {}
+      }
+    }
+
+    var tier = 0;
+    while (usedTiers[String(tier)]) {
+      tier++;
+    }
+
+    var clearance = 44 + tier * 48;
+    var refRatio = side === "above" ? maxRatio : minRatio;
+    var bracketOffset = side === "above" ? -clearance : clearance;
+
+    return {
+      side: side,
+      tier: tier,
+      refRatio: refRatio,
+      bracketOffset: bracketOffset,
+      maxRatio: maxRatio,
+      minRatio: minRatio
+    };
+  }
+
+  function getNextCalloutId(comp) {
+    var maxId = 0;
+    for (var i = 1; i <= comp.numLayers; i++) {
+      var m = /^Callout_(\d+)_/.exec(comp.layer(i).name);
+      if (m) {
+        var idNum = parseInt(m[1], 10);
+        if (idNum > maxId) maxId = idNum;
+      }
+    }
+    return maxId + 1;
+  }
+
+  function collapseShapeLayer(lyr, targetName, commentStr, parentLyr) {
+    var outLyr = lyr;
+    try {
+      if (typeof lyr.duplicate === "function") {
+        var dup = lyr.duplicate();
+        lyr.remove();
+        dup.name = targetName;
+        if (commentStr !== undefined && commentStr !== null) dup.comment = commentStr;
+        if (parentLyr) dup.parent = parentLyr;
+        dup.selected = false;
+        outLyr = dup;
+      } else {
+        lyr.selected = false;
+      }
+    } catch (e) {
+      try { lyr.selected = false; } catch (e2) {}
+    }
+    return outLyr;
+  }
+
+  function buildCalloutLayers(comp, data, bounds, idxA, idxB, calloutText, isPositive, duration, style) {
+    var useStyle = style === "l" ? "l" : "u";
+    var placement = computeSmartCalloutPlacement(comp, data, bounds, idxA, idxB);
+    var calloutId = getNextCalloutId(comp);
+    var baseName = "Callout_" + calloutId;
+    var trailAName = "Trail_" + idxA;
+    var trailBName = "Trail_" + idxB;
+
+    var accentRgba = isPositive ? hex(52, 211, 153) : hex(248, 113, 113);
+    var accentRgb = [accentRgba[0], accentRgba[1], accentRgba[2]];
+    var badgeBgRgba = isPositive ? hex(11, 34, 28) : hex(38, 16, 20);
+
+    var tStart = (typeof duration === "number" && !isNaN(duration) && duration >= 0) ? duration : 4;
+    var tRingEnd = tStart + 0.35;
+    var tLineEnd = tStart + 0.65;
+    var tLblStart = tStart + 0.25;
+    var tLblEnd = tStart + 0.70;
+    var refRatioStr = placement.refRatio.toFixed(6);
+
+    // For L-Shape, Bracket Offset controls both corner side (<0 top, >=0 bottom) and badge vertical gap
+    var effectiveOffset =
+      useStyle === "l"
+        ? (placement.side === "above" ? -(22 + placement.tier * 36) : (22 + placement.tier * 36))
+        : placement.bracketOffset;
+
+    // 1. Highlight Rings locked dynamically to Trail_A & Trail_B via toComp([0,0])
+    function createRing(ringName, trailName) {
+      var rLyr = comp.layers.addShape();
+      rLyr.name = ringName;
+
+      var rc = rLyr.property("Contents");
+      var rg = rc.addProperty("ADBE Vector Group");
+      rg.name = "Ring_Group";
+      var rgc = rg.property("Contents");
+
+      var ell = rgc.addProperty("ADBE Vector Shape - Ellipse");
+      ell.property("Size").setValue([16, 16]);
+      ell.property("Size").expression =
+        "try { var s = thisComp.layer('Control').effect('Dot trail size')('Slider') + 10; [s, s]; } catch(e) { [16, 16]; }";
+
+      var st = rgc.addProperty("ADBE Vector Graphic - Stroke");
+      st.property("Color").setValue(accentRgba);
+      st.property("Stroke Width").setValue(2);
+
+      rLyr.property("Transform").property("Position").expression =
+        "try { thisComp.layer('" + trailName + "').toComp([0, 0]); } catch(e) { value; }";
+      rLyr.property("Transform").property("Scale").expression =
+        "var _s = easeOut(time, " + tStart.toFixed(3) + ", " + tRingEnd.toFixed(3) + ", 0, 100); [_s, _s];";
+      rLyr.property("Transform").property("Opacity").expression =
+        "easeOut(time, " + tStart.toFixed(3) + ", " + (tStart + 0.25).toFixed(3) + ", 0, 100);";
+
+      return collapseShapeLayer(rLyr, ringName, null, null);
+    }
+
+    createRing(baseName + "_RingA", trailAName);
+    createRing(baseName + "_RingB", trailBName);
+
+    // 2. Orthogonal Connector Line (U-Bracket or L-Shape) with Trim Paths IN & Bracket Offset slider
+    var lineName = baseName + "_Line";
+    var lineMetaStr = stringifyJSON({
+      id: calloutId,
+      idxA: idxA,
+      idxB: idxB,
+      labelA: data[idxA].tanggal,
+      labelB: data[idxB].tanggal,
+      text: calloutText,
+      style: useStyle,
+      isPositive: isPositive,
+      side: placement.side,
+      tier: placement.tier
+    });
+
+    var lineLyr = comp.layers.addShape();
+    lineLyr.name = lineName;
+    lineLyr.comment = lineMetaStr;
+    lineLyr.property("Transform").property("Position").setValue([comp.width / 2, comp.height / 2]);
+
+    var fxOff = lineLyr.property("Effects").addProperty("ADBE Slider Control");
+    fxOff.name = "Bracket Offset";
+    fxOff.property("Slider").setValue(effectiveOffset);
+
+    var lc = lineLyr.property("Contents");
+    var lg = lc.addProperty("ADBE Vector Group");
+    lg.name = "Callout_Bracket";
+    var lgc = lg.property("Contents");
+
+    var lp = lgc.addProperty("ADBE Vector Shape - Group");
+    var initShape = new Shape();
+    if (useStyle === "l") {
+      initShape.vertices = [[-50, 20], [-50, -20], [50, -20]];
+      initShape.inTangents = [[0, 0], [0, 0], [0, 0]];
+      initShape.outTangents = [[0, 0], [0, 0], [0, 0]];
+    } else {
+      initShape.vertices = [[-50, 0], [-50, -40], [50, -40], [50, 0]];
+      initShape.inTangents = [[0, 0], [0, 0], [0, 0], [0, 0]];
+      initShape.outTangents = [[0, 0], [0, 0], [0, 0], [0, 0]];
+    }
+    initShape.closed = false;
+    lp.property("Path").setValue(initShape);
+
+    if (useStyle === "l") {
+      lp.property("Path").expression =
+        "try {\n" +
+        "var _ax = thisComp.width / 2;\n" +
+        "var _ay = thisComp.height / 2;\n" +
+        "var _pA = thisComp.layer('" + trailAName + "').toComp([0, 0]);\n" +
+        "var _pB = thisComp.layer('" + trailBName + "').toComp([0, 0]);\n" +
+        "var _off = effect('Bracket Offset')('Slider');\n" +
+        "var _useTop = (_off < 0);\n" +
+        "var _corner = _useTop\n" +
+        "    ? ((_pA[1] >= _pB[1]) ? [_pA[0], _pB[1]] : [_pB[0], _pA[1]])\n" +
+        "    : ((_pA[1] >= _pB[1]) ? [_pB[0], _pA[1]] : [_pA[0], _pB[1]]);\n" +
+        "createPath([\n" +
+        "    [_pA[0] - _ax, _pA[1] - _ay],\n" +
+        "    [_corner[0] - _ax, _corner[1] - _ay],\n" +
+        "    [_pB[0] - _ax, _pB[1] - _ay]\n" +
+        "], [], [], false);\n" +
+        "} catch(e) { value; }";
+    } else {
+      lp.property("Path").expression =
+        "try {\n" +
+        MARGIN_EXPR_HEADER +
+        "var _pA = thisComp.layer('" + trailAName + "').toComp([0, 0]);\n" +
+        "var _pB = thisComp.layer('" + trailBName + "').toComp([0, 0]);\n" +
+        "var _off = effect('Bracket Offset')('Slider');\n" +
+        "var _yRef = _yBot - (" + refRatioStr + ") * _yH;\n" +
+        "var _yBrk = Math.max(44, Math.min(thisComp.height - 44, _yRef + _off));\n" +
+        "if (_off < 0) _yBrk = Math.min(_yBrk, Math.min(_pA[1], _pB[1]) - 18);\n" +
+        "else _yBrk = Math.max(_yBrk, Math.max(_pA[1], _pB[1]) + 18);\n" +
+        "createPath([\n" +
+        "    [_pA[0] - _ax, _pA[1] - _ay],\n" +
+        "    [_pA[0] - _ax, _yBrk - _ay],\n" +
+        "    [_pB[0] - _ax, _yBrk - _ay],\n" +
+        "    [_pB[0] - _ax, _pB[1] - _ay]\n" +
+        "], [], [], false);\n" +
+        "} catch(e) { value; }";
+    }
+
+    var lrc = lgc.addProperty("ADBE Vector Filter - RC");
+    lrc.property("Radius").setValue(6);
+
+    var lst = lgc.addProperty("ADBE Vector Graphic - Stroke");
+    lst.property("Color").setValue(accentRgba);
+    lst.property("Stroke Width").setValue(2);
+    lst.property("Line Cap").setValue(2);
+
+    var ltrim = lgc.addProperty("ADBE Vector Filter - Trim");
+    ltrim.property("Start").setValue(0);
+    ltrim.property("End").setValue(0);
+    ltrim.property("End").setValueAtTime(tStart, 0);
+    ltrim.property("End").setValueAtTime(tLineEnd, 100);
+    for (var k = 1; k <= ltrim.property("End").numKeys; k++) {
+      ltrim.property("End").setTemporalEaseAtKey(
+        k,
+        [new KeyframeEase(0, 75)],
+        [new KeyframeEase(0, 33)]
+      );
+    }
+
+    collapseShapeLayer(lineLyr, lineName, lineMetaStr, null);
+
+    // 3. Difference Badge Text with Horizontal Edge Clamp + Slide-Up & Fade-In
+    var textName = baseName + "_Text";
+    var txtLyr = comp.layers.addText(calloutText);
+    txtLyr.name = textName;
+
+    var tp = txtLyr.property("Source Text").value;
+    tp.resetCharStyle();
+    tp.fontSize = 15;
+    tp.fillColor = accentRgb;
+    tp.justification = ParagraphJustification.CENTER_JUSTIFY;
+
+    // Inherit custom font from Value_Indikator or YLabel if present
+    try {
+      var refFont = "";
+      if (layerExists(comp, "Value_Indikator")) {
+        refFont = comp.layer("Value_Indikator").property("Source Text").value.font;
+      } else {
+        for (var fi = 1; fi <= comp.numLayers; fi++) {
+          if (comp.layer(fi).name.indexOf("YLabel_") === 0) {
+            refFont = comp.layer(fi).property("Source Text").value.font;
+            break;
+          }
+        }
+      }
+      if (refFont) tp.font = refFont;
+    } catch (eFont) {}
+
+    txtLyr.property("Source Text").setValue(tp);
+
+    var tRect = txtLyr.sourceRectAtTime(0, false);
+    txtLyr.property("Transform").property("Anchor Point").setValue([
+      tRect.left + tRect.width / 2,
+      tRect.top + tRect.height / 2
+    ]);
+
+    if (useStyle === "l") {
+      txtLyr.property("Transform").property("Position").expression =
+        "try {\n" +
+        MARGIN_EXPR_HEADER +
+        "var _line = thisComp.layer('" + lineName + "');\n" +
+        "var _pA = thisComp.layer('" + trailAName + "').toComp([0, 0]);\n" +
+        "var _pB = thisComp.layer('" + trailBName + "').toComp([0, 0]);\n" +
+        "var _off = _line.effect('Bracket Offset')('Slider');\n" +
+        "var _useTop = (_off < 0);\n" +
+        "var _yHLine = _useTop ? Math.min(_pA[1], _pB[1]) : Math.max(_pA[1], _pB[1]);\n" +
+        "var _sr = sourceRectAtTime(time, false);\n" +
+        "var _halfW = (_sr.width / 2) + 20;\n" +
+        "var _midX = (_pA[0] + _pB[0]) / 2;\n" +
+        "var _clampedX = Math.max(_x0 + _halfW, Math.min(_x1 - _halfW, _midX));\n" +
+        "var _slideDir = _useTop ? 14 : -14;\n" +
+        "var _slide = easeOut(time, " + tLblStart.toFixed(3) + ", " + tLblEnd.toFixed(3) + ", _slideDir, 0);\n" +
+        "[_clampedX, Math.max(24, Math.min(thisComp.height - 24, _yHLine + _off + _slide))];\n" +
+        "} catch(e) { value; }";
+    } else {
+      txtLyr.property("Transform").property("Position").expression =
+        "try {\n" +
+        MARGIN_EXPR_HEADER +
+        "var _line = thisComp.layer('" + lineName + "');\n" +
+        "var _pA = thisComp.layer('" + trailAName + "').toComp([0, 0]);\n" +
+        "var _pB = thisComp.layer('" + trailBName + "').toComp([0, 0]);\n" +
+        "var _off = _line.effect('Bracket Offset')('Slider');\n" +
+        "var _yRef = _yBot - (" + refRatioStr + ") * _yH;\n" +
+        "var _yBrk = Math.max(44, Math.min(thisComp.height - 44, _yRef + _off));\n" +
+        "if (_off < 0) _yBrk = Math.min(_yBrk, Math.min(_pA[1], _pB[1]) - 18);\n" +
+        "else _yBrk = Math.max(_yBrk, Math.max(_pA[1], _pB[1]) + 18);\n" +
+        "var _sr = sourceRectAtTime(time, false);\n" +
+        "var _halfW = (_sr.width / 2) + 20;\n" +
+        "var _midX = (_pA[0] + _pB[0]) / 2;\n" +
+        "var _clampedX = Math.max(_x0 + _halfW, Math.min(_x1 - _halfW, _midX));\n" +
+        "var _badgeGap = (_off < 0) ? -22 : 22;\n" +
+        "var _slideDir = (_off < 0) ? 14 : -14;\n" +
+        "var _slide = easeOut(time, " + tLblStart.toFixed(3) + ", " + tLblEnd.toFixed(3) + ", _slideDir, 0);\n" +
+        "[_clampedX, Math.max(24, Math.min(thisComp.height - 24, _yBrk + _badgeGap + _slide))];\n" +
+        "} catch(e) { value; }";
+    }
+
+    txtLyr.property("Transform").property("Opacity").expression =
+      "easeOut(time, " + tLblStart.toFixed(3) + ", " + tLblEnd.toFixed(3) + ", 0, 100);";
+    try { txtLyr.selected = false; } catch (eS1) {}
+
+    // 4. Auto-sized Badge Background Pill parented to Callout Text
+    var bgName = baseName + "_BG";
+    var bgLyr = comp.layers.addShape();
+    bgLyr.name = bgName;
+    bgLyr.parent = txtLyr;
+    bgLyr.property("Transform").property("Anchor Point").setValue([0, 0]);
+    bgLyr.property("Transform").property("Position").setValue([0, 0]);
+
+    var bgc = bgLyr.property("Contents");
+    var bgg = bgc.addProperty("ADBE Vector Group");
+    bgg.name = "Badge_Box";
+    var bggc = bgg.property("Contents");
+
+    var bgRect = bggc.addProperty("ADBE Vector Shape - Rect");
+    bgRect.property("Size").expression =
+      "try { var s = thisComp.layer('" + textName + "').sourceRectAtTime(time, false); [s.width + 22, s.height + 12]; } catch(e) { [100, 28]; }";
+    bgRect.property("Position").expression =
+      "try { var s = thisComp.layer('" + textName + "').sourceRectAtTime(time, false); [s.left + s.width / 2, s.top + s.height / 2]; } catch(e) { [0, 0]; }";
+
+    var bgRc = bggc.addProperty("ADBE Vector Filter - RC");
+    bgRc.property("Radius").setValue(6);
+
+    var bgFill = bggc.addProperty("ADBE Vector Graphic - Fill");
+    bgFill.property("Color").setValue(badgeBgRgba);
+    bgFill.property("Opacity").setValue(92);
+
+    var bgStroke = bggc.addProperty("ADBE Vector Graphic - Stroke");
+    bgStroke.property("Color").setValue(accentRgba);
+    bgStroke.property("Stroke Width").setValue(1);
+    bgStroke.property("Opacity").setValue(65);
+
+    bgLyr.property("Transform").property("Opacity").expression =
+      "try { thisComp.layer('" + textName + "').transform.opacity; } catch(e) { 100; }";
+
+    collapseShapeLayer(bgLyr, bgName, null, txtLyr);
+
+    return {
+      calloutId: calloutId,
+      baseName: baseName,
+      style: useStyle,
+      side: placement.side,
+      tier: placement.tier
+    };
+  }
+
   function buildStateSnapshot(extra) {
     var target = resolveTargetComp();
     var comp = target.comp;
@@ -661,6 +1219,7 @@ $.global.CSVTableVisualizer = (function () {
       controls: comp ? readControlValues(comp) : null,
       visibility: comp ? readChartVisibility(comp) : null,
       selectedTextFont: detectSelectedTextFont(),
+      callout: detectSelectedTrailDots(comp, target.source),
       comps: getVisualizerComps()
     };
     if (extra) {
@@ -699,6 +1258,19 @@ $.global.CSVTableVisualizer = (function () {
       }
     }
 
+    function moveCalloutSuffixToTop(suffix) {
+      var arr = [];
+      for (var i = 1; i <= comp.numLayers; i++) {
+        var n = comp.layer(i).name;
+        if (n.indexOf("Callout_") === 0 && n.indexOf(suffix) === n.length - suffix.length) {
+          arr.push(comp.layer(i));
+        }
+      }
+      for (var j = arr.length - 1; j >= 0; j--) {
+        arr[j].moveToBeginning();
+      }
+    }
+
     movePrefixToTop("Bar_");
     moveLayerToTop("Low_Line");
     moveLayerToTop("High_Line");
@@ -708,6 +1280,11 @@ $.global.CSVTableVisualizer = (function () {
     moveLayerToTop("High_Label");
     movePrefixToTop("Trail_");
     moveLayerToTop("Dot_Cursor");
+    moveCalloutSuffixToTop("_Line");
+    moveCalloutSuffixToTop("_RingA");
+    moveCalloutSuffixToTop("_RingB");
+    moveCalloutSuffixToTop("_BG");
+    moveCalloutSuffixToTop("_Text");
     moveLayerToTop("Value_Indikator_BG");
     moveLayerToTop("Value_Indikator");
     moveLayerToTop("Chart_Title");
@@ -2679,6 +3256,7 @@ $.global.CSVTableVisualizer = (function () {
           else if (targets.xLabel && lName.indexOf("XLabel_") === 0) matchKind = "xLabel";
           else if (targets.yLabel && (lName.indexOf("YLabel_") === 0 || lName === "High_Label" || lName === "Low_Label")) matchKind = lName.indexOf("YLabel_") === 0 ? "yLabel" : "hlLabel";
           else if (targets.valueIndikator && lName === "Value_Indikator") matchKind = "value";
+          else if (targets.valueIndikator && lName.indexOf("Callout_") === 0 && lName.indexOf("_Text") === lName.length - 5) matchKind = "callout";
 
           if (!matchKind) continue;
 
@@ -2729,6 +3307,12 @@ $.global.CSVTableVisualizer = (function () {
                   xRect.top
                 ]);
               }
+            } else if (matchKind === "callout") {
+              var cRect = lyr.sourceRectAtTime(0, false);
+              lyr.property("Transform").property("Anchor Point").setValue([
+                cRect.left + cRect.width / 2,
+                cRect.top + cRect.height / 2
+              ]);
             } else if (matchKind === "value") {
               if (layerExists(comp, "Value_Indikator_BG")) {
                 var newMaxRect = measureIndicatorMaxRect(lyr, lyr.comment || "88.888,88");
@@ -3039,6 +3623,10 @@ $.global.CSVTableVisualizer = (function () {
         meta.valueColIndex = parsed.valueColIndex;
         meta.maxRows = params.maxRows !== undefined ? params.maxRows : 0;
         meta.maxXLabels = effectiveMaxX;
+        meta.durAnim = durAnim;
+        meta.boundsMin = bounds.min;
+        meta.boundsMax = bounds.max;
+        meta.boundsRange = bounds.range;
         writeBuildMeta(ctrlLayer, meta);
 
         var msg = "";
@@ -3079,6 +3667,7 @@ $.global.CSVTableVisualizer = (function () {
           controls: readControlValues(comp),
           visibility: readChartVisibility(comp),
           selectedTextFont: detectSelectedTextFont(),
+          callout: detectSelectedTrailDots(comp, "comp"),
           comps: getVisualizerComps()
         });
       } catch (e) {
@@ -3441,6 +4030,10 @@ $.global.CSVTableVisualizer = (function () {
         meta.valueColIndex = parsed.valueColIndex;
         meta.maxRows = effectiveMaxRows !== undefined ? effectiveMaxRows : 0;
         meta.maxXLabels = effectiveMaxX;
+        meta.durAnim = durAnim;
+        meta.boundsMin = bounds.min;
+        meta.boundsMax = bounds.max;
+        meta.boundsRange = bounds.range;
         writeBuildMeta(ctrlLayer, meta);
 
         addBackground(comp);
@@ -3523,6 +4116,249 @@ $.global.CSVTableVisualizer = (function () {
       }
     },
 
+    createCallout: function (encodedPayload) {
+      var undoStarted = false;
+      try {
+        var params = encodedPayload ? decodePayload(encodedPayload) : {};
+        var target = resolveTargetComp();
+        var comp = target.comp;
+        if (!comp) {
+          return stringifyJSON({
+            ok: false,
+            message: target.multiSelected
+              ? "Terpilih lebih dari 1 layer comp plugin. Pilih 1 layer saja."
+              : "Buka komposisi plugin terlebih dahulu di Timeline."
+          });
+        }
+
+        var idxA = parseInt(params.idxA, 10);
+        var idxB = parseInt(params.idxB, 10);
+        if (isNaN(idxA) || isNaN(idxB)) {
+          var detected = detectSelectedTrailDots(comp, target.source);
+          if (!detected.ready) {
+            return stringifyJSON({
+              ok: false,
+              message: "Pilih tepat 2 layer Trail_* di Timeline terlebih dahulu."
+            });
+          }
+          idxA = detected.idxA;
+          idxB = detected.idxB;
+        }
+        if (idxA === idxB) {
+          return stringifyJSON({ ok: false, message: "Pilih 2 dot Trail_* yang berbeda." });
+        }
+        if (idxA > idxB) {
+          var swap = idxA;
+          idxA = idxB;
+          idxB = swap;
+        }
+
+        if (!layerExists(comp, "Trail_" + idxA) || !layerExists(comp, "Trail_" + idxB)) {
+          return stringifyJSON({
+            ok: false,
+            message: "Layer Trail_" + idxA + " atau Trail_" + idxB + " tidak ditemukan di comp."
+          });
+        }
+
+        var ctrl = comp.layer("Control");
+        var meta = readBuildMeta(ctrl);
+
+        var effectivePath = meta.csvPath || params.csvPath || "";
+        var rawText = readCSVText(effectivePath, params.csvContent);
+        if (rawText === null) {
+          return stringifyJSON({
+            ok: false,
+            message: "Data CSV tidak ditemukan. Muat ulang file CSV di tab Generator."
+          });
+        }
+
+        var effectiveCol = meta.csvPath ? meta.valueColIndex : params.valueColIndex;
+        var effectiveMaxRows = meta.csvPath ? meta.maxRows : params.maxRows;
+        var effectiveMaxX = meta.maxXLabels !== undefined ? meta.maxXLabels : params.maxXLabels;
+        var parsed = parseCSV(rawText, effectiveCol, effectiveMaxRows, effectiveMaxX);
+        var data = parsed.data;
+
+        if (idxA < 0 || idxB >= data.length) {
+          return stringifyJSON({
+            ok: false,
+            message: "Indeks dot tidak cocok dengan jumlah baris CSV saat ini."
+          });
+        }
+
+        var bounds = null;
+        if (
+          typeof meta.boundsMin === "number" &&
+          typeof meta.boundsMax === "number" &&
+          typeof meta.boundsRange === "number" &&
+          meta.boundsRange > 0
+        ) {
+          bounds = { min: meta.boundsMin, max: meta.boundsMax, range: meta.boundsRange, gridRows: 4 };
+        } else {
+          bounds = getChartBounds(data, NaN, NaN);
+        }
+
+        var valA = data[idxA].nilai;
+        var valB = data[idxB].nilai;
+        var diff = valB - valA;
+        var pct = valA !== 0 ? (diff / Math.abs(valA)) * 100 : null;
+        var isPositive = diff >= 0;
+
+        var format = params.format || "both";
+        var style = params.style === "l" ? "l" : "u";
+        var pref = params.prefix !== undefined && params.prefix !== ""
+          ? String(params.prefix)
+          : (meta.indPrefix !== undefined ? String(meta.indPrefix) : "");
+        var suff = params.suffix !== undefined && params.suffix !== ""
+          ? String(params.suffix)
+          : (meta.indSuffix !== undefined ? String(meta.indSuffix) : "");
+
+        var dec = meta.indDecimals !== undefined ? parseInt(meta.indDecimals, 10) : parseInt(params.decimals, 10);
+        if (isNaN(dec)) {
+          var bothInt = Math.abs(valA - Math.round(valA)) < 1e-6 && Math.abs(valB - Math.round(valB)) < 1e-6;
+          dec = bothInt ? 0 : 2;
+        }
+
+        var calloutText = formatCalloutDiffText(diff, pct, format, pref, suff, dec);
+        var durAnim = getChartAnimDuration(comp, meta);
+
+        app.beginUndoGroup("CSVTableVisualizer: Buat Callout Selisih");
+        undoStarted = true;
+
+        var built = buildCalloutLayers(comp, data, bounds, idxA, idxB, calloutText, isPositive, durAnim, style);
+        organizeLayers(comp);
+
+        app.endUndoGroup();
+        undoStarted = false;
+
+        var styleLabel = built.style === "l" ? "L-Shape" : "U-Bracket";
+        var sideLabel = built.side === "above" ? "atas" : "bawah";
+        return stringifyJSON(
+          buildStateSnapshot({
+            calloutId: built.calloutId,
+            calloutText: calloutText,
+            style: built.style,
+            side: built.side,
+            tier: built.tier,
+            message: "Callout #" + built.calloutId + " (" + styleLabel + ", " + calloutText + ") di area " + sideLabel + "."
+          })
+        );
+      } catch (e) {
+        if (undoStarted) {
+          try { app.endUndoGroup(); } catch (err2) {}
+        }
+        return stringifyJSON({ ok: false, message: "Gagal membuat Callout: " + e.message });
+      }
+    },
+
+    deleteCallout: function (encodedPayload) {
+      var undoStarted = false;
+      try {
+        var params = encodedPayload ? decodePayload(encodedPayload) : {};
+        var idNum = parseInt(params.id, 10);
+        if (isNaN(idNum) || idNum <= 0) {
+          return stringifyJSON({ ok: false, message: "ID Callout tidak valid." });
+        }
+
+        var target = resolveTargetComp();
+        var comp = target.comp;
+        if (!comp) {
+          return stringifyJSON({ ok: false, message: "Tidak ada komposisi plugin yang terhubung." });
+        }
+
+        var prefix = "Callout_" + idNum + "_";
+        var removed = 0;
+
+        app.beginUndoGroup("CSVTableVisualizer: Hapus Callout #" + idNum);
+        undoStarted = true;
+
+        for (var i = comp.numLayers; i >= 1; i--) {
+          if (comp.layer(i).name.indexOf(prefix) === 0) {
+            comp.layer(i).remove();
+            removed++;
+          }
+        }
+
+        app.endUndoGroup();
+        undoStarted = false;
+
+        return stringifyJSON(
+          buildStateSnapshot({
+            message: removed > 0
+              ? "Callout #" + idNum + " berhasil dihapus."
+              : "Callout #" + idNum + " tidak ditemukan."
+          })
+        );
+      } catch (e) {
+        if (undoStarted) {
+          try { app.endUndoGroup(); } catch (err2) {}
+        }
+        return stringifyJSON({ ok: false, message: "Gagal menghapus Callout: " + e.message });
+      }
+    },
+
+    selectCallout: function (encodedPayload) {
+      try {
+        var params = encodedPayload ? decodePayload(encodedPayload) : {};
+        var idNum = parseInt(params.id, 10);
+        var target = resolveTargetComp();
+        var comp = target.comp;
+        if (!comp || isNaN(idNum) || idNum <= 0) {
+          return stringifyJSON({ ok: false, message: "Callout tidak ditemukan." });
+        }
+        var lineName = "Callout_" + idNum + "_Line";
+        if (!layerExists(comp, lineName)) {
+          return stringifyJSON({ ok: false, message: "Layer " + lineName + " tidak ditemukan." });
+        }
+        for (var i = 1; i <= comp.numLayers; i++) {
+          comp.layer(i).selected = (comp.layer(i).name === lineName);
+        }
+        return stringifyJSON({
+          ok: true,
+          message: "Memilih " + lineName + " (atur Bracket Offset di Effect Controls)."
+        });
+      } catch (e) {
+        return stringifyJSON({ ok: false, message: "Gagal memilih Callout: " + e.message });
+      }
+    },
+
+    clearCallouts: function () {
+      var undoStarted = false;
+      try {
+        var target = resolveTargetComp();
+        var comp = target.comp;
+        if (!comp) {
+          return stringifyJSON({ ok: false, message: "Tidak ada komposisi plugin yang terhubung." });
+        }
+
+        var removed = 0;
+        app.beginUndoGroup("CSVTableVisualizer: Hapus Semua Callout");
+        undoStarted = true;
+
+        for (var i = comp.numLayers; i >= 1; i--) {
+          if (comp.layer(i).name.indexOf("Callout_") === 0) {
+            comp.layer(i).remove();
+            removed++;
+          }
+        }
+
+        app.endUndoGroup();
+        undoStarted = false;
+
+        return stringifyJSON(
+          buildStateSnapshot({
+            message: removed > 0
+              ? "Semua layer Callout berhasil dihapus."
+              : "Tidak ada layer Callout di komposisi ini."
+          })
+        );
+      } catch (e) {
+        if (undoStarted) {
+          try { app.endUndoGroup(); } catch (err2) {}
+        }
+        return stringifyJSON({ ok: false, message: "Gagal menghapus Callout: " + e.message });
+      }
+    },
+
     openComp: function (encodedPayload) {
       try {
         var params = decodePayload(encodedPayload);
@@ -3549,6 +4385,7 @@ $.global.CSVTableVisualizer = (function () {
           controls: readControlValues(comp),
           visibility: readChartVisibility(comp),
           selectedTextFont: detectSelectedTextFont(),
+          callout: detectSelectedTrailDots(comp, "comp"),
           comps: getVisualizerComps(),
           message: "Membuka komposisi '" + comp.name + "'."
         });
