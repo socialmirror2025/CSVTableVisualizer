@@ -9,7 +9,6 @@ $.global.CSVTableVisualizer = (function () {
   var HARD_MAX_ROWS = 1000;
   var AUTO_SKIP_THRESHOLD = 24;
   var MAX_AUTO_X_LABELS = 12;
-  var MAX_TRAIL_DOTS = 24;
 
   // ── ES3 STRING & JSON UTILITIES ──
   function trimStr(str) {
@@ -337,6 +336,13 @@ $.global.CSVTableVisualizer = (function () {
     return Math.max(2, Math.min(48, n));
   }
 
+  function getXAxisIndices(totalCount, maxXLabels) {
+    var effectiveMaxX = resolveMaxXLabels(maxXLabels);
+    return totalCount > AUTO_SKIP_THRESHOLD
+      ? computeSampleIndices(totalCount, effectiveMaxX)
+      : computeSampleIndices(totalCount, totalCount);
+  }
+
   function parseCSV(text, requestedColIdx, requestedMaxRows, requestedMaxXLabels) {
     if (!text) {
       return {
@@ -408,10 +414,7 @@ $.global.CSVTableVisualizer = (function () {
       }
     }
 
-    var xIndices =
-      data.length > AUTO_SKIP_THRESHOLD
-        ? computeSampleIndices(data.length, effectiveMaxX)
-        : computeSampleIndices(data.length, data.length);
+    var xIndices = getXAxisIndices(data.length, effectiveMaxX);
 
     return {
       data: data,
@@ -813,7 +816,7 @@ $.global.CSVTableVisualizer = (function () {
     if (!fx) {
       fx = ctrlLayer.property("Effects").addProperty("ADBE Checkbox Control");
       fx.name = "Tracking H-Line";
-      fx.property("Checkbox").setValue(0);
+      fx.property("Checkbox").setValue(1);
     }
     return fx;
   }
@@ -981,7 +984,7 @@ $.global.CSVTableVisualizer = (function () {
       marginTop: readSlider("Margin Top", m.padY),
       marginBottom: readSlider("Margin Bottom", m.padY),
       yLabelTrackX: readSlider("Y Label Track X", defaultTrackX),
-      trackingHLine: readCheckbox("Tracking H-Line", false),
+      trackingHLine: readCheckbox("Tracking H-Line", true),
       trackingHLineSize: readSlider("Tracking H-Line Size", 1.5),
       trackingHLineColor: readColor("Tracking H-Line Color", readColor("Line color", "#40c4ff")),
       trackingHLineDash: readCheckbox("Tracking H-Line Dash", true),
@@ -1048,7 +1051,7 @@ $.global.CSVTableVisualizer = (function () {
 
       var fxHLine = ctrlLayer.property("Effects").addProperty("ADBE Checkbox Control");
       fxHLine.name = "Tracking H-Line";
-      fxHLine.property("Checkbox").setValue(0);
+      fxHLine.property("Checkbox").setValue(1);
 
       var fxHLineSize = ctrlLayer.property("Effects").addProperty("ADBE Slider Control");
       fxHLineSize.name = "Tracking H-Line Size";
@@ -1164,11 +1167,7 @@ $.global.CSVTableVisualizer = (function () {
     marker.enabled = false;
 
     var m = getLayoutMetrics(comp);
-    var effectiveMaxX = resolveMaxXLabels(maxXLabels);
-    var pickedIndices =
-      data.length > AUTO_SKIP_THRESHOLD
-        ? computeSampleIndices(data.length, effectiveMaxX)
-        : computeSampleIndices(data.length, data.length);
+    var pickedIndices = getXAxisIndices(data.length, maxXLabels);
 
     var harusRotasi =
       pickedIndices.length > 12 ||
@@ -1544,7 +1543,7 @@ $.global.CSVTableVisualizer = (function () {
     }
   }
 
-  function buildDotChart(comp, data, duration, bounds) {
+  function buildDotChart(comp, data, duration, bounds, maxXLabels) {
     removeLayersWithPrefix(comp, "Dot_Cursor");
     removeLayersWithPrefix(comp, "Trail_");
 
@@ -1595,11 +1594,8 @@ $.global.CSVTableVisualizer = (function () {
       "}";
     posProp.expression = exprCode;
 
-    // Auto-sample trail dots for dense datasets (>48 rows) so AE timeline stays snappy
-    var trailIndices =
-      data.length > 48
-        ? computeSampleIndices(data.length, MAX_TRAIL_DOTS)
-        : computeSampleIndices(data.length, data.length);
+    // Snap Trail_* dots 100% to the exact same indices as Grid_VLine_* & XLabel_*
+    var trailIndices = getXAxisIndices(data.length, maxXLabels);
 
     for (var ti = 0; ti < trailIndices.length; ti++) {
       var i = trailIndices[ti];
@@ -2738,10 +2734,7 @@ $.global.CSVTableVisualizer = (function () {
 
         var effectiveMaxX = resolveMaxXLabels(params.maxXLabels);
         var dimSig = comp.width + "x" + comp.height;
-        var xIdxForSig =
-          data.length > AUTO_SKIP_THRESHOLD
-            ? computeSampleIndices(data.length, effectiveMaxX)
-            : computeSampleIndices(data.length, data.length);
+        var xIdxForSig = getXAxisIndices(data.length, effectiveMaxX);
         var xLabelNames = [];
         for (var xi = 0; xi < xIdxForSig.length; xi++) {
           xLabelNames.push(xIdxForSig[xi] + ":" + data[xIdxForSig[xi]].tanggal);
@@ -2789,7 +2782,7 @@ $.global.CSVTableVisualizer = (function () {
           buildBarChart(comp, data, durAnim, bounds);
           msg = "Bar Chart berhasil dibuat pada '" + compName + "'.";
         } else {
-          buildDotChart(comp, data, durAnim, bounds);
+          buildDotChart(comp, data, durAnim, bounds, effectiveMaxX);
           msg = "Dot Chart berhasil ditambahkan ke '" + compName + "'.";
         }
 
@@ -3020,10 +3013,7 @@ $.global.CSVTableVisualizer = (function () {
           params.maxXLabels !== undefined ? params.maxXLabels : meta.maxXLabels
         );
         var dimSig = comp.width + "x" + comp.height;
-        var xIdxForSig =
-          data.length > AUTO_SKIP_THRESHOLD
-            ? computeSampleIndices(data.length, effectiveMaxX)
-            : computeSampleIndices(data.length, data.length);
+        var xIdxForSig = getXAxisIndices(data.length, effectiveMaxX);
         var xLabelNames = [];
         for (var xi = 0; xi < xIdxForSig.length; xi++) {
           xLabelNames.push(xIdxForSig[xi] + ":" + data[xIdxForSig[xi]].tanggal);
@@ -3082,7 +3072,7 @@ $.global.CSVTableVisualizer = (function () {
         }
 
         if (prevVis.hasDot || (!anyModeExisted && params.mode === "dot")) {
-          buildDotChart(comp, data, durAnim, bounds);
+          buildDotChart(comp, data, durAnim, bounds, effectiveMaxX);
           if (prevVis.hasDot && !prevVis.dotVisible) {
             for (var di = 1; di <= comp.numLayers; di++) {
               var dn = comp.layer(di).name;
