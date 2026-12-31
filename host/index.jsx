@@ -715,6 +715,82 @@ $.global.CSVTableVisualizer = (function () {
     return items;
   }
 
+  function inferCompDataLength(comp, csvData) {
+    if (csvData && csvData.length > 0) return csvData.length;
+    if (!comp) return 0;
+    try {
+      if (layerExists(comp, "Line_Chart")) {
+        var lineLyr = comp.layer("Line_Chart");
+        var pathShape = lineLyr.property("Contents").property("Line").property("Contents").property("Path 1").property("Path").value;
+        if (pathShape && pathShape.vertices && pathShape.vertices.length > 0) {
+          return pathShape.vertices.length;
+        }
+      }
+    } catch (e1) {}
+    var maxIdx = -1;
+    for (var i = 1; i <= comp.numLayers; i++) {
+      var m = /^Trail_(\d+)$/.exec(comp.layer(i).name);
+      if (m) {
+        var n = parseInt(m[1], 10);
+        if (n > maxIdx) maxIdx = n;
+      }
+    }
+    return maxIdx >= 0 ? (maxIdx + 1) : 0;
+  }
+
+  function resolveDotCursorIndex(comp, dataLen, meta) {
+    if (!comp || dataLen < 2) return -1;
+    var durAnim = getChartAnimDuration(comp, meta || {});
+    var t = (typeof comp.time === "number" && !isNaN(comp.time)) ? comp.time : durAnim;
+    if (t >= durAnim - 1e-4) return dataLen - 1;
+    if (t <= 1e-4) return 0;
+
+    var frac = NaN;
+    try {
+      if (layerExists(comp, "Dot_Cursor")) {
+        var dotLyr = comp.layer("Dot_Cursor");
+        var posProp = dotLyr.property("Transform").property("Position");
+        var dotPos = null;
+        try {
+          dotPos = posProp.valueAtTime(t, false);
+        } catch (eV) {
+          dotPos = posProp.value;
+        }
+        if (dotPos && dotPos.length >= 2 && !isNaN(dotPos[0])) {
+          var dx = 0;
+          if (layerExists(comp, "Chart_Mover")) {
+            try {
+              var mPos = comp.layer("Chart_Mover").property("Transform").property("Position").valueAtTime(t, false);
+              if (mPos && !isNaN(mPos[0])) dx = mPos[0];
+            } catch (eM) {}
+          }
+          var ctrlVals = readControlValues(comp);
+          var lm = getLayoutMetrics(comp);
+          var mL = ctrlVals ? Math.max(0, ctrlVals.marginLeft) : lm.padX;
+          var mR = ctrlVals ? Math.max(0, ctrlVals.marginRight) : lm.padX;
+          var x0 = mL;
+          var x1 = Math.max(mL + 40, comp.width - mR);
+          var cPad = Math.min(40, (x1 - x0) * 0.04);
+          var cStart = x0 + cPad;
+          var cEnd = Math.max(cStart + 10, x1 - cPad);
+          var cW = cEnd - cStart;
+          if (cW > 0) {
+            frac = ((dotPos[0] - dx) - cStart) / cW;
+          }
+        }
+      }
+    } catch (eDot) {}
+
+    if (isNaN(frac)) {
+      var tNorm = Math.min(1, Math.max(0, durAnim > 0 ? (t / durAnim) : 1));
+      frac = tNorm * tNorm * (3 - 2 * tNorm);
+    }
+
+    if (frac < 0) frac = 0;
+    if (frac > 1) frac = 1;
+    return Math.round(frac * (dataLen - 1));
+  }
+
   function detectSelectedTrailDots(comp, targetSource) {
     var items = listCallouts(comp);
     var calloutCount = items.length;
@@ -725,6 +801,21 @@ $.global.CSVTableVisualizer = (function () {
       return { ready: false, count: 0, calloutCount: calloutCount, items: items, viaLayer: true };
     }
 
+    var ctrl = layerExists(comp, "Control") ? comp.layer("Control") : null;
+    var meta = readBuildMeta(ctrl);
+    var csvData = null;
+    try {
+      if (meta.csvPath) {
+        var rawText = readCSVText(meta.csvPath, "");
+        if (rawText !== null) {
+          var parsedPre = parseCSV(rawText, meta.valueColIndex, meta.maxRows, meta.maxXLabels);
+          csvData = parsedPre.data;
+        }
+      }
+    } catch (ePre) {}
+
+    var dataLen = inferCompDataLength(comp, csvData);
+
     var matched = [];
     try {
       var sel = comp.selectedLayers;
@@ -733,7 +824,12 @@ $.global.CSVTableVisualizer = (function () {
           var lyr = sel[i];
           var m = /^Trail_(\d+)$/.exec(lyr.name);
           if (m) {
-            matched.push({ idx: parseInt(m[1], 10), name: lyr.name });
+            matched.push({ idx: parseInt(m[1], 10), name: lyr.name, isCursor: false });
+          } else if (lyr.name === "Dot_Cursor") {
+            var cIdx = resolveDotCursorIndex(comp, dataLen, meta);
+            if (cIdx >= 0) {
+              matched.push({ idx: cIdx, name: "Dot_Cursor", isCursor: true });
+            }
           }
         }
       }
@@ -743,6 +839,18 @@ $.global.CSVTableVisualizer = (function () {
       return {
         ready: false,
         count: matched.length,
+        calloutCount: calloutCount,
+        items: items,
+        viaLayer: false
+      };
+    }
+
+    if (matched[0].idx === matched[1].idx) {
+      return {
+        ready: false,
+        count: 2,
+        samePoint: true,
+        sameIdx: matched[0].idx,
         calloutCount: calloutCount,
         items: items,
         viaLayer: false
@@ -764,6 +872,7 @@ $.global.CSVTableVisualizer = (function () {
       idxB: idxB,
       layerA: matched[0].name,
       layerB: matched[1].name,
+      usedCursor: !!(matched[0].isCursor || matched[1].isCursor),
       hasValues: false,
       calloutCount: calloutCount,
       items: items,
@@ -771,36 +880,27 @@ $.global.CSVTableVisualizer = (function () {
     };
 
     try {
-      var ctrl = layerExists(comp, "Control") ? comp.layer("Control") : null;
-      var meta = readBuildMeta(ctrl);
-      if (meta.csvPath) {
-        var rawText = readCSVText(meta.csvPath, "");
-        if (rawText !== null) {
-          var parsed = parseCSV(rawText, meta.valueColIndex, meta.maxRows, meta.maxXLabels);
-          var data = parsed.data;
-          if (idxA < data.length && idxB < data.length) {
-            var valA = data[idxA].nilai;
-            var valB = data[idxB].nilai;
-            var diff = valB - valA;
-            var pct = valA !== 0 ? (diff / Math.abs(valA)) * 100 : null;
-            var dec = meta.indDecimals !== undefined ? parseInt(meta.indDecimals, 10) : NaN;
-            if (isNaN(dec)) {
-              var bothInt = Math.abs(valA - Math.round(valA)) < 1e-6 && Math.abs(valB - Math.round(valB)) < 1e-6;
-              dec = bothInt ? 0 : 2;
-            }
-            res.hasValues = true;
-            res.labelA = data[idxA].tanggal;
-            res.labelB = data[idxB].tanggal;
-            res.valA = valA;
-            res.valB = valB;
-            res.diff = diff;
-            res.pct = pct;
-            res.isPositive = diff >= 0;
-            res.prefix = meta.indPrefix !== undefined ? String(meta.indPrefix) : "";
-            res.suffix = meta.indSuffix !== undefined ? String(meta.indSuffix) : "";
-            res.decimals = Math.max(0, Math.min(4, dec));
-          }
+      if (csvData && idxA < csvData.length && idxB < csvData.length) {
+        var valA = csvData[idxA].nilai;
+        var valB = csvData[idxB].nilai;
+        var diff = valB - valA;
+        var pct = valA !== 0 ? (diff / Math.abs(valA)) * 100 : null;
+        var dec = meta.indDecimals !== undefined ? parseInt(meta.indDecimals, 10) : NaN;
+        if (isNaN(dec)) {
+          var bothInt = Math.abs(valA - Math.round(valA)) < 1e-6 && Math.abs(valB - Math.round(valB)) < 1e-6;
+          dec = bothInt ? 0 : 2;
         }
+        res.hasValues = true;
+        res.labelA = csvData[idxA].tanggal;
+        res.labelB = csvData[idxB].tanggal;
+        res.valA = valA;
+        res.valB = valB;
+        res.diff = diff;
+        res.pct = pct;
+        res.isPositive = diff >= 0;
+        res.prefix = meta.indPrefix !== undefined ? String(meta.indPrefix) : "";
+        res.suffix = meta.indSuffix !== undefined ? String(meta.indSuffix) : "";
+        res.decimals = Math.max(0, Math.min(4, dec));
       }
     } catch (e2) {}
 
@@ -932,6 +1032,24 @@ $.global.CSVTableVisualizer = (function () {
     var baseName = "Callout_" + calloutId;
     var trailAName = "Trail_" + idxA;
     var trailBName = "Trail_" + idxB;
+    var hasTrailA = layerExists(comp, trailAName);
+    var hasTrailB = layerExists(comp, trailBName);
+
+    function pointAnchorSnippet(varName, idx, hasTrail, trailName) {
+      if (hasTrail) {
+        return "var " + varName + " = thisComp.layer('" + trailName + "').toComp([0, 0]);\n";
+      }
+      var fracVal = idx / Math.max(1, data.length - 1);
+      var yRatioVal = (data[idx].nilai - bounds.min) / bounds.range;
+      return (
+        "var " + varName + "_dx = 0; var " + varName + "_dy = 0;\n" +
+        "try { var " + varName + "_cm = thisComp.layer('Chart_Mover').transform.position; " + varName + "_dx = " + varName + "_cm[0]; " + varName + "_dy = " + varName + "_cm[1]; } catch(eCm) {}\n" +
+        "var " + varName + " = [_cStart + (" + fracVal.toFixed(6) + ") * _cW + " + varName + "_dx, _yBot - (" + yRatioVal.toFixed(6) + ") * _yH + " + varName + "_dy];\n"
+      );
+    }
+
+    var anchorASnippet = pointAnchorSnippet("_pA", idxA, hasTrailA, trailAName);
+    var anchorBSnippet = pointAnchorSnippet("_pB", idxB, hasTrailB, trailBName);
 
     var accentRgba = isPositive ? hex(52, 211, 153) : hex(248, 113, 113);
     var accentRgb = [accentRgba[0], accentRgba[1], accentRgba[2]];
@@ -950,8 +1068,8 @@ $.global.CSVTableVisualizer = (function () {
         ? (placement.side === "above" ? -(22 + placement.tier * 36) : (22 + placement.tier * 36))
         : placement.bracketOffset;
 
-    // 1. Highlight Rings locked dynamically to Trail_A & Trail_B via toComp([0,0])
-    function createRing(ringName, trailName) {
+    // 1. Highlight Rings locked dynamically to Trail_* (via toComp) or exact margin/tracking data vertex
+    function createRing(ringName, idx, hasTrail, trailName) {
       var rLyr = comp.layers.addShape();
       rLyr.name = ringName;
 
@@ -969,8 +1087,17 @@ $.global.CSVTableVisualizer = (function () {
       st.property("Color").setValue(accentRgba);
       st.property("Stroke Width").setValue(2);
 
-      rLyr.property("Transform").property("Position").expression =
-        "try { thisComp.layer('" + trailName + "').toComp([0, 0]); } catch(e) { value; }";
+      if (hasTrail) {
+        rLyr.property("Transform").property("Position").expression =
+          "try { thisComp.layer('" + trailName + "').toComp([0, 0]); } catch(e) { value; }";
+      } else {
+        rLyr.property("Transform").property("Position").expression =
+          "try {\n" +
+          MARGIN_EXPR_HEADER +
+          pointAnchorSnippet("_pR", idx, false, trailName) +
+          "_pR;\n" +
+          "} catch(e) { value; }";
+      }
       rLyr.property("Transform").property("Scale").expression =
         "var _s = easeOut(time, " + tStart.toFixed(3) + ", " + tRingEnd.toFixed(3) + ", 0, 100); [_s, _s];";
       rLyr.property("Transform").property("Opacity").expression =
@@ -979,8 +1106,8 @@ $.global.CSVTableVisualizer = (function () {
       return collapseShapeLayer(rLyr, ringName, null, null);
     }
 
-    createRing(baseName + "_RingA", trailAName);
-    createRing(baseName + "_RingB", trailBName);
+    createRing(baseName + "_RingA", idxA, hasTrailA, trailAName);
+    createRing(baseName + "_RingB", idxB, hasTrailB, trailBName);
 
     // 2. Orthogonal Connector Line (U-Bracket or L-Shape) with Trim Paths IN & Bracket Offset slider
     var lineName = baseName + "_Line";
@@ -988,6 +1115,8 @@ $.global.CSVTableVisualizer = (function () {
       id: calloutId,
       idxA: idxA,
       idxB: idxB,
+      needTrailA: hasTrailA,
+      needTrailB: hasTrailB,
       labelA: data[idxA].tanggal,
       labelB: data[idxB].tanggal,
       text: calloutText,
@@ -1028,10 +1157,9 @@ $.global.CSVTableVisualizer = (function () {
     if (useStyle === "l") {
       lp.property("Path").expression =
         "try {\n" +
-        "var _ax = thisComp.width / 2;\n" +
-        "var _ay = thisComp.height / 2;\n" +
-        "var _pA = thisComp.layer('" + trailAName + "').toComp([0, 0]);\n" +
-        "var _pB = thisComp.layer('" + trailBName + "').toComp([0, 0]);\n" +
+        MARGIN_EXPR_HEADER +
+        anchorASnippet +
+        anchorBSnippet +
         "var _off = effect('Bracket Offset')('Slider');\n" +
         "var _useTop = (_off < 0);\n" +
         "var _corner = _useTop\n" +
@@ -1047,8 +1175,8 @@ $.global.CSVTableVisualizer = (function () {
       lp.property("Path").expression =
         "try {\n" +
         MARGIN_EXPR_HEADER +
-        "var _pA = thisComp.layer('" + trailAName + "').toComp([0, 0]);\n" +
-        "var _pB = thisComp.layer('" + trailBName + "').toComp([0, 0]);\n" +
+        anchorASnippet +
+        anchorBSnippet +
         "var _off = effect('Bracket Offset')('Slider');\n" +
         "var _yRef = _yBot - (" + refRatioStr + ") * _yH;\n" +
         "var _yBrk = Math.max(44, Math.min(thisComp.height - 44, _yRef + _off));\n" +
@@ -1130,8 +1258,8 @@ $.global.CSVTableVisualizer = (function () {
         "try {\n" +
         MARGIN_EXPR_HEADER +
         "var _line = thisComp.layer('" + lineName + "');\n" +
-        "var _pA = thisComp.layer('" + trailAName + "').toComp([0, 0]);\n" +
-        "var _pB = thisComp.layer('" + trailBName + "').toComp([0, 0]);\n" +
+        anchorASnippet +
+        anchorBSnippet +
         "var _off = _line.effect('Bracket Offset')('Slider');\n" +
         "var _useTop = (_off < 0);\n" +
         "var _yHLine = _useTop ? Math.min(_pA[1], _pB[1]) : Math.max(_pA[1], _pB[1]);\n" +
@@ -1150,8 +1278,8 @@ $.global.CSVTableVisualizer = (function () {
         "try {\n" +
         MARGIN_EXPR_HEADER +
         "var _line = thisComp.layer('" + lineName + "');\n" +
-        "var _pA = thisComp.layer('" + trailAName + "').toComp([0, 0]);\n" +
-        "var _pB = thisComp.layer('" + trailBName + "').toComp([0, 0]);\n" +
+        anchorASnippet +
+        anchorBSnippet +
         "var _off = _line.effect('Bracket Offset')('Slider');\n" +
         "var _yRef = _yBot - (" + refRatioStr + ") * _yH;\n" +
         "var _yBrk = Math.max(44, Math.min(thisComp.height - 44, _yRef + _off));\n" +
@@ -2756,10 +2884,10 @@ $.global.CSVTableVisualizer = (function () {
       opacityProp.expression = opacityExpr;
     }
 
-    pruneOrphanedCallouts(comp);
+    pruneOrphanedCallouts(comp, data.length);
   }
 
-  function pruneOrphanedCallouts(comp) {
+  function pruneOrphanedCallouts(comp, dataLen) {
     if (!comp) return;
     var orphanIds = [];
     for (var i = 1; i <= comp.numLayers; i++) {
@@ -2771,7 +2899,10 @@ $.global.CSVTableVisualizer = (function () {
         if (lyr.comment && lyr.comment.indexOf("{") === 0) {
           var cm = parseJSON(lyr.comment);
           if (cm && cm.idxA !== undefined && cm.idxB !== undefined) {
-            if (!layerExists(comp, "Trail_" + cm.idxA) || !layerExists(comp, "Trail_" + cm.idxB)) {
+            var missingA = cm.needTrailA !== false && !layerExists(comp, "Trail_" + cm.idxA);
+            var missingB = cm.needTrailB !== false && !layerExists(comp, "Trail_" + cm.idxB);
+            var outOfRange = typeof dataLen === "number" && dataLen > 0 && (cm.idxA < 0 || cm.idxB >= dataLen);
+            if (missingA || missingB || outOfRange) {
               orphanIds.push(idStr);
             }
           }
@@ -4793,26 +4924,21 @@ $.global.CSVTableVisualizer = (function () {
           if (!detected.ready) {
             return stringifyJSON({
               ok: false,
-              message: "Pilih tepat 2 layer Trail_* di Timeline terlebih dahulu."
+              message: detected.samePoint
+                ? "Dot_Cursor berada di titik yang sama dengan Trail_" + detected.sameIdx + ". Geser playhead atau pilih dot lain."
+                : "Pilih tepat 2 dot (Trail_* atau Dot_Cursor) di Timeline terlebih dahulu."
             });
           }
           idxA = detected.idxA;
           idxB = detected.idxB;
         }
         if (idxA === idxB) {
-          return stringifyJSON({ ok: false, message: "Pilih 2 dot Trail_* yang berbeda." });
+          return stringifyJSON({ ok: false, message: "Pilih 2 titik dot yang berbeda." });
         }
         if (idxA > idxB) {
           var swap = idxA;
           idxA = idxB;
           idxB = swap;
-        }
-
-        if (!layerExists(comp, "Trail_" + idxA) || !layerExists(comp, "Trail_" + idxB)) {
-          return stringifyJSON({
-            ok: false,
-            message: "Layer Trail_" + idxA + " atau Trail_" + idxB + " tidak ditemukan di comp."
-          });
         }
 
         var ctrl = comp.layer("Control");

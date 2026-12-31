@@ -1601,13 +1601,15 @@
       els.calloutHint.classList.remove("hidden");
 
       if (info.viaLayer) {
-        els.calloutHint.textContent = "Buka comp ini di Timeline AE lalu pilih 2 layer Trail_*.";
+        els.calloutHint.textContent = "Buka comp ini di Timeline AE lalu pilih 2 dot (Trail_* atau Dot_Cursor).";
+      } else if (info.samePoint) {
+        els.calloutHint.textContent = "Dot_Cursor berada di titik yang sama dengan Trail_" + info.sameIdx + " — geser playhead atau pilih dot lain.";
       } else if (info.count === 1) {
-        els.calloutHint.textContent = "1 dot terpilih — Shift-klik 1 layer Trail_* lagi di Timeline.";
+        els.calloutHint.textContent = "1 dot terpilih — Shift-klik 1 layer Trail_* atau Dot_Cursor lagi di Timeline.";
       } else if (info.count > 2) {
-        els.calloutHint.textContent = "Terpilih " + info.count + " dot — pilih tepat 2 layer Trail_* saja.";
+        els.calloutHint.textContent = "Terpilih " + info.count + " dot — pilih tepat 2 layer (Trail_* / Dot_Cursor) saja.";
       } else {
-        els.calloutHint.textContent = "Pilih 2 layer Trail_* di Timeline AE lalu arahkan kursor ke panel.";
+        els.calloutHint.textContent = "Pilih 2 dot (Trail_* atau Dot_Cursor) di Timeline AE lalu arahkan kursor ke panel.";
       }
 
       els.calloutBadge.textContent = calloutCount > 0 ? calloutCount + " aktif" : "Pilih 2 Dot";
