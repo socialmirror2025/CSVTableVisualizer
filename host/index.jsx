@@ -466,6 +466,79 @@ $.global.CSVTableVisualizer = (function () {
     } catch (e) {}
   }
 
+  // Resolve target plugin composition:
+  // 1) Active comp directly if it contains a Control layer
+  // 2) Selected precomp layer's source CompItem if EXACTLY ONE plugin precomp layer is selected
+  // 3) Disconnected (null) if 0 or 2+ plugin precomp layers are selected
+  function resolveTargetComp() {
+    var actC = app.project ? app.project.activeItem : null;
+    if (!actC || !(actC instanceof CompItem)) {
+      return { comp: null, source: "none", activeCompName: "", multiSelected: false };
+    }
+
+    if (layerExists(actC, "Control")) {
+      return {
+        comp: actC,
+        source: "comp",
+        activeCompName: actC.name,
+        multiSelected: false
+      };
+    }
+
+    var matched = [];
+    var selLayers = actC.selectedLayers;
+    if (selLayers && selLayers.length > 0) {
+      for (var i = 0; i < selLayers.length; i++) {
+        var lyr = selLayers[i];
+        try {
+          if (lyr && lyr.source && lyr.source instanceof CompItem && layerExists(lyr.source, "Control")) {
+            matched.push(lyr.source);
+          }
+        } catch (e) {}
+      }
+    }
+
+    if (matched.length === 1) {
+      return {
+        comp: matched[0],
+        source: "layer",
+        activeCompName: matched[0].name,
+        multiSelected: false
+      };
+    }
+
+    return {
+      comp: null,
+      source: matched.length > 1 ? "multi" : "none",
+      activeCompName: actC.name,
+      multiSelected: matched.length > 1
+    };
+  }
+
+  function buildStateSnapshot(extra) {
+    var target = resolveTargetComp();
+    var comp = target.comp;
+    var snap = {
+      ok: true,
+      activeCompName: comp ? comp.name : target.activeCompName,
+      targetSource: target.source,
+      multiSelected: target.multiSelected,
+      activeCompWidth: comp ? comp.width : 1920,
+      activeCompHeight: comp ? comp.height : 1080,
+      isPluginComp: !!comp,
+      trackingActive: comp ? layerExists(comp, "Chart_Mover") : false,
+      hasLineChart: comp ? layerExists(comp, "Line_Chart") : false,
+      controls: comp ? readControlValues(comp) : null,
+      comps: getVisualizerComps()
+    };
+    if (extra) {
+      for (var k in extra) {
+        if (extra.hasOwnProperty(k)) snap[k] = extra[k];
+      }
+    }
+    return snap;
+  }
+
   function removeLayersWithPrefix(comp, prefix) {
     for (var i = comp.numLayers; i >= 1; i--) {
       if (comp.layer(i).name.indexOf(prefix) === 0) {
@@ -1584,20 +1657,7 @@ $.global.CSVTableVisualizer = (function () {
 
     getAppState: function () {
       try {
-        var actC = app.project ? app.project.activeItem : null;
-        var isComp = actC && actC instanceof CompItem;
-        var isPluginComp = isComp ? layerExists(actC, "Control") : false;
-        return stringifyJSON({
-          ok: true,
-          activeCompName: isComp ? actC.name : "",
-          activeCompWidth: isComp ? actC.width : 1920,
-          activeCompHeight: isComp ? actC.height : 1080,
-          isPluginComp: isPluginComp,
-          trackingActive: isComp ? layerExists(actC, "Chart_Mover") : false,
-          hasLineChart: isComp ? layerExists(actC, "Line_Chart") : false,
-          controls: isPluginComp ? readControlValues(actC) : null,
-          comps: getVisualizerComps()
-        });
+        return stringifyJSON(buildStateSnapshot());
       } catch (e) {
         return stringifyJSON({ ok: false, message: e.message, comps: [] });
       }
@@ -1607,11 +1667,14 @@ $.global.CSVTableVisualizer = (function () {
       var undoStarted = false;
       try {
         var params = decodePayload(encodedPayload);
-        var actC = app.project ? app.project.activeItem : null;
-        if (!actC || !(actC instanceof CompItem) || !layerExists(actC, "Control")) {
+        var target = resolveTargetComp();
+        var actC = target.comp;
+        if (!actC) {
           return stringifyJSON({
             ok: false,
-            message: "Komposisi aktif bukan hasil generate plugin (layer Control tidak ditemukan)."
+            message: target.multiSelected
+              ? "Terpilih lebih dari 1 layer comp plugin. Pilih 1 layer saja."
+              : "Komposisi aktif / layer terpilih bukan hasil generate plugin."
           });
         }
 
@@ -1740,11 +1803,14 @@ $.global.CSVTableVisualizer = (function () {
       var undoStarted = false;
       try {
         var params = decodePayload(encodedPayload);
-        var actC = app.project ? app.project.activeItem : null;
-        if (!actC || !(actC instanceof CompItem) || !layerExists(actC, "Control")) {
+        var target = resolveTargetComp();
+        var actC = target.comp;
+        if (!actC) {
           return stringifyJSON({
             ok: false,
-            message: "Komposisi aktif bukan hasil generate plugin (layer Control tidak ditemukan)."
+            message: target.multiSelected
+              ? "Terpilih lebih dari 1 layer comp plugin. Pilih 1 layer saja."
+              : "Komposisi aktif / layer terpilih bukan hasil generate plugin."
           });
         }
 
@@ -1789,22 +1855,7 @@ $.global.CSVTableVisualizer = (function () {
           if (found && found > 0) cmdId = found;
         }
         app.executeCommand(cmdId);
-
-        var actC = app.project ? app.project.activeItem : null;
-        var isComp = actC && actC instanceof CompItem;
-        var isPluginComp = isComp ? layerExists(actC, "Control") : false;
-        return stringifyJSON({
-          ok: true,
-          message: "Undo berhasil dijalankan.",
-          activeCompName: isComp ? actC.name : "",
-          activeCompWidth: isComp ? actC.width : 1920,
-          activeCompHeight: isComp ? actC.height : 1080,
-          isPluginComp: isPluginComp,
-          trackingActive: isComp ? layerExists(actC, "Chart_Mover") : false,
-          hasLineChart: isComp ? layerExists(actC, "Line_Chart") : false,
-          controls: isPluginComp ? readControlValues(actC) : null,
-          comps: getVisualizerComps()
-        });
+        return stringifyJSON(buildStateSnapshot({ message: "Undo berhasil dijalankan." }));
       } catch (e) {
         return stringifyJSON({ ok: false, message: "Undo gagal: " + e.message });
       }
@@ -1818,22 +1869,7 @@ $.global.CSVTableVisualizer = (function () {
           if (found && found > 0) cmdId = found;
         }
         app.executeCommand(cmdId);
-
-        var actC = app.project ? app.project.activeItem : null;
-        var isComp = actC && actC instanceof CompItem;
-        var isPluginComp = isComp ? layerExists(actC, "Control") : false;
-        return stringifyJSON({
-          ok: true,
-          message: "Redo berhasil dijalankan.",
-          activeCompName: isComp ? actC.name : "",
-          activeCompWidth: isComp ? actC.width : 1920,
-          activeCompHeight: isComp ? actC.height : 1080,
-          isPluginComp: isPluginComp,
-          trackingActive: isComp ? layerExists(actC, "Chart_Mover") : false,
-          hasLineChart: isComp ? layerExists(actC, "Line_Chart") : false,
-          controls: isPluginComp ? readControlValues(actC) : null,
-          comps: getVisualizerComps()
-        });
+        return stringifyJSON(buildStateSnapshot({ message: "Redo berhasil dijalankan." }));
       } catch (e) {
         return stringifyJSON({ ok: false, message: "Redo gagal: " + e.message });
       }
@@ -1971,6 +2007,9 @@ $.global.CSVTableVisualizer = (function () {
           ok: true,
           message: msg,
           compName: comp.name,
+          activeCompName: comp.name,
+          targetSource: "comp",
+          multiSelected: false,
           activeCompWidth: comp.width,
           activeCompHeight: comp.height,
           isPluginComp: true,
@@ -2049,11 +2088,14 @@ $.global.CSVTableVisualizer = (function () {
     toggleTracking: function () {
       var undoStarted = false;
       try {
-        var comp = app.project ? app.project.activeItem : null;
-        if (!comp || !(comp instanceof CompItem)) {
+        var target = resolveTargetComp();
+        var comp = target.comp;
+        if (!comp) {
           return stringifyJSON({
             ok: false,
-            message: "Silakan aktifkan Komposisi di Timeline terlebih dahulu."
+            message: target.multiSelected
+              ? "Terpilih lebih dari 1 layer comp plugin. Pilih 1 layer saja."
+              : "Aktifkan Komposisi plugin atau pilih 1 layer precomp-nya di Timeline."
           });
         }
 
@@ -2114,6 +2156,8 @@ $.global.CSVTableVisualizer = (function () {
         return stringifyJSON({
           ok: true,
           activeCompName: comp.name,
+          targetSource: layerExists(comp, "Control") ? "comp" : "none",
+          multiSelected: false,
           activeCompWidth: comp.width,
           activeCompHeight: comp.height,
           isPluginComp: layerExists(comp, "Control"),
@@ -2162,29 +2206,15 @@ $.global.CSVTableVisualizer = (function () {
         app.endUndoGroup();
         undoStarted = false;
 
-        var comps = getVisualizerComps();
-        var actC = app.project ? app.project.activeItem : null;
-        var isComp = actC && actC instanceof CompItem;
-        var isPluginComp = isComp ? layerExists(actC, "Control") : false;
-
         if (deleted) {
-          return stringifyJSON({
-            ok: true,
-            message: "Komposisi '" + targetName + "' berhasil dihapus.",
-            activeCompName: isComp ? actC.name : "",
-            activeCompWidth: isComp ? actC.width : 1920,
-            activeCompHeight: isComp ? actC.height : 1080,
-            isPluginComp: isPluginComp,
-            trackingActive: isComp ? layerExists(actC, "Chart_Mover") : false,
-            hasLineChart: isComp ? layerExists(actC, "Line_Chart") : false,
-            controls: isPluginComp ? readControlValues(actC) : null,
-            comps: comps
-          });
+          return stringifyJSON(
+            buildStateSnapshot({ message: "Komposisi '" + targetName + "' berhasil dihapus." })
+          );
         }
         return stringifyJSON({
           ok: false,
           message: "Gagal menemukan komposisi '" + targetName + "'.",
-          comps: comps
+          comps: getVisualizerComps()
         });
       } catch (e) {
         if (undoStarted) {

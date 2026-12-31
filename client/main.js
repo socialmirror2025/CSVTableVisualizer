@@ -15,6 +15,8 @@
     mode: "line",
     decimals: 2,
     activeCompName: "",
+    targetSource: "none",
+    multiSelected: false,
     activeCompWidth: 1920,
     activeCompHeight: 1080,
     isPluginComp: false,
@@ -78,7 +80,9 @@
 
     // Live Control tab
     ctrlEmptyState: document.getElementById("ctrlEmptyState"),
+    ctrlEmptyDesc: document.getElementById("ctrlEmptyDesc"),
     ctrlPanel: document.getElementById("ctrlPanel"),
+    ctrlTargetKicker: document.getElementById("ctrlTargetKicker"),
     ctrlCompName: document.getElementById("ctrlCompName"),
     ctrlCompDims: document.getElementById("ctrlCompDims"),
 
@@ -356,16 +360,28 @@
 
   function updateActiveCompHeader() {
     if (state.isPluginComp && state.activeCompName) {
-      els.activeCompLabel.textContent = state.activeCompName;
+      els.activeCompLabel.textContent =
+        state.targetSource === "layer" ? "Layer · " + state.activeCompName : state.activeCompName;
       els.activeCompPill.setAttribute("data-state", state.trackingActive ? "tracking" : "connected");
+      els.activeCompPill.title =
+        state.targetSource === "layer"
+          ? "Terhubung ke precomp '" + state.activeCompName + "' lewat layer terseleksi"
+          : "Terhubung langsung ke komposisi aktif '" + state.activeCompName + "'";
       els.ctrlLiveDot.classList.remove("hidden");
+    } else if (state.multiSelected) {
+      els.activeCompLabel.textContent = "2+ layer terpilih";
+      els.activeCompPill.setAttribute("data-state", "disconnected");
+      els.activeCompPill.title = "Terpilih lebih dari 1 layer comp plugin. Pilih 1 layer saja.";
+      els.ctrlLiveDot.classList.add("hidden");
     } else if (state.activeCompName) {
       els.activeCompLabel.textContent = state.activeCompName;
       els.activeCompPill.setAttribute("data-state", "disconnected");
+      els.activeCompPill.title = "Bukan komposisi plugin — pilih 1 layer precomp plugin di Timeline.";
       els.ctrlLiveDot.classList.add("hidden");
     } else {
       els.activeCompLabel.textContent = "Tidak ada comp";
       els.activeCompPill.setAttribute("data-state", "disconnected");
+      els.activeCompPill.title = "Otomatis mendeteksi komposisi aktif saat kursor masuk atau panel fokus";
       els.ctrlLiveDot.classList.add("hidden");
     }
   }
@@ -374,12 +390,21 @@
     if (!state.isPluginComp || !controls) {
       els.ctrlEmptyState.classList.remove("hidden");
       els.ctrlPanel.classList.add("hidden");
+      if (els.ctrlEmptyDesc) {
+        els.ctrlEmptyDesc.textContent = state.multiSelected
+          ? "Terpilih lebih dari 1 layer komposisi plugin. Pilih 1 layer saja di Timeline, lalu arahkan kursor ke panel ini."
+          : "Buka komposisi hasil generate atau pilih 1 layer precomp-nya di Timeline, lalu arahkan kursor ke panel ini.";
+      }
       return;
     }
 
     els.ctrlEmptyState.classList.add("hidden");
     els.ctrlPanel.classList.remove("hidden");
 
+    if (els.ctrlTargetKicker) {
+      els.ctrlTargetKicker.textContent =
+        state.targetSource === "layer" ? "Via Layer Precomp Terseleksi" : "Mengontrol Comp Aktif";
+    }
     els.ctrlCompName.textContent = state.activeCompName || "—";
     els.ctrlCompDims.textContent = state.activeCompWidth + "×" + state.activeCompHeight;
 
@@ -694,7 +719,7 @@
     }
 
     state.comps.forEach(function (name) {
-      var isActive = name === state.activeCompName;
+      var isActive = state.isPluginComp && name === state.activeCompName;
       var isConfirming = name === state.pendingDeleteComp;
 
       var row = document.createElement("div");
@@ -722,7 +747,9 @@
       if (isActive && !isConfirming) {
         var tag = document.createElement("span");
         tag.className = "comp-active-tag";
-        tag.textContent = state.trackingActive ? "Track" : "Aktif";
+        tag.textContent = state.trackingActive
+          ? "Track"
+          : (state.targetSource === "layer" ? "Layer" : "Aktif");
         left.appendChild(tag);
       }
 
@@ -786,6 +813,8 @@
   // ── Core State Sync (Triggered ONLY by Mouse Enter / Panel Focus — No Polling) ──
   function applyAppStateSnapshot(res) {
     state.activeCompName = res.activeCompName || "";
+    state.targetSource = res.targetSource || (res.isPluginComp ? "comp" : "none");
+    state.multiSelected = !!res.multiSelected;
     state.activeCompWidth = res.activeCompWidth || 1920;
     state.activeCompHeight = res.activeCompHeight || 1080;
     state.isPluginComp = !!res.isPluginComp;
