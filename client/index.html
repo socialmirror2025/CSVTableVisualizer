@@ -174,11 +174,11 @@
             <div class="grid-2">
               <label class="input-unit">
                 <span class="unit-prefix">Min</span>
-                <input type="text" id="minY" placeholder="Auto" inputmode="decimal" autocomplete="off" />
+                <input type="text" id="minY" data-math="true" data-allow-empty="true" placeholder="Auto" inputmode="decimal" autocomplete="off" />
               </label>
               <label class="input-unit">
                 <span class="unit-prefix">Max</span>
-                <input type="text" id="maxY" placeholder="Auto" inputmode="decimal" autocomplete="off" />
+                <input type="text" id="maxY" data-math="true" data-allow-empty="true" placeholder="Auto" inputmode="decimal" autocomplete="off" />
               </label>
             </div>
           </div>
@@ -201,21 +201,21 @@
               <label class="field">
                 <span class="field-label">Animasi</span>
                 <div class="input-unit">
-                  <input type="number" id="durAnim" value="4" min="0.5" step="0.5" />
+                  <input type="text" id="durAnim" value="4" data-math="true" data-min="0.1" inputmode="decimal" autocomplete="off" />
                   <span class="unit-suffix">s</span>
                 </div>
               </label>
               <label class="field">
                 <span class="field-label">Comp</span>
                 <div class="input-unit">
-                  <input type="number" id="durComp" value="6" min="1" step="0.5" />
+                  <input type="text" id="durComp" value="6" data-math="true" data-min="0.1" inputmode="decimal" autocomplete="off" />
                   <span class="unit-suffix">s</span>
                 </div>
               </label>
               <label class="field">
                 <span class="field-label">FPS</span>
                 <div class="input-unit">
-                  <input type="number" id="fps" value="24" min="1" max="120" step="1" />
+                  <input type="text" id="fps" value="24" data-math="true" data-min="1" data-max="120" inputmode="decimal" autocomplete="off" />
                   <span class="unit-suffix">fps</span>
                 </div>
               </label>
@@ -227,18 +227,36 @@
               <button type="button" class="preset-btn" data-w="1080" data-h="1080">1:1</button>
             </div>
 
-            <div class="grid-2 mt-8">
+            <div class="dim-grid mt-8">
               <label class="field">
                 <span class="field-label">Lebar</span>
                 <div class="input-unit">
-                  <input type="number" id="compWidth" value="1920" min="100" step="10" />
+                  <input type="text" id="compWidth" value="1920" data-math="true" data-min="100" data-int="true" inputmode="decimal" autocomplete="off" />
                   <span class="unit-suffix">px</span>
                 </div>
               </label>
+
+              <button type="button" class="ratio-lock-btn is-locked" id="btnLockRatio" aria-pressed="true" title="Rasio Lebar : Tinggi terkunci (klik untuk membuka)">
+                <!-- Locked chain icon -->
+                <svg class="icon-chain-locked" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
+                  <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
+                </svg>
+                <!-- Unlocked chain icon -->
+                <svg class="icon-chain-unlocked" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="m18.84 12.25 1.72-1.71h-.02a5.004 5.004 0 0 0-.12-7.07 5.006 5.006 0 0 0-6.95 0l-1.72 1.71" />
+                  <path d="m5.17 11.75-1.71 1.71a5.004 5.004 0 0 0 .12 7.07 5.006 5.006 0 0 0 6.95 0l1.71-1.71" />
+                  <line x1="8" y1="2" x2="8" y2="5" />
+                  <line x1="2" y1="8" x2="5" y2="8" />
+                  <line x1="16" y1="19" x2="16" y2="22" />
+                  <line x1="19" y1="16" x2="22" y2="16" />
+                </svg>
+              </button>
+
               <label class="field">
                 <span class="field-label">Tinggi</span>
                 <div class="input-unit">
-                  <input type="number" id="compHeight" value="1080" min="100" step="10" />
+                  <input type="text" id="compHeight" value="1080" data-math="true" data-min="100" data-int="true" inputmode="decimal" autocomplete="off" />
                   <span class="unit-suffix">px</span>
                 </div>
               </label>
@@ -400,7 +418,7 @@
                 <div class="slider-top">
                   <span class="slider-label">Line Chart Size</span>
                   <div class="slider-val-box">
-                    <input type="number" class="slider-num" id="numLineSize" min="0.5" max="100" step="0.5" value="3" />
+                    <input type="text" class="slider-num" id="numLineSize" data-math="true" data-min="0.5" data-max="100" inputmode="decimal" autocomplete="off" value="3" />
                     <span class="slider-unit">px</span>
                   </div>
                 </div>
@@ -411,7 +429,7 @@
                 <div class="slider-top">
                   <span class="slider-label">Bar Width</span>
                   <div class="slider-val-box">
-                    <input type="number" class="slider-num" id="numBarSize" min="1" max="300" step="1" value="24" />
+                    <input type="text" class="slider-num" id="numBarSize" data-math="true" data-min="1" data-max="300" inputmode="decimal" autocomplete="off" value="24" />
                     <span class="slider-unit">px</span>
                   </div>
                 </div>
@@ -422,7 +440,7 @@
                 <div class="slider-top">
                   <span class="slider-label">Dot Cursor Size</span>
                   <div class="slider-val-box">
-                    <input type="number" class="slider-num" id="numDotCursor" min="1" max="150" step="1" value="16" />
+                    <input type="text" class="slider-num" id="numDotCursor" data-math="true" data-min="1" data-max="150" inputmode="decimal" autocomplete="off" value="16" />
                     <span class="slider-unit">px</span>
                   </div>
                 </div>
@@ -433,7 +451,7 @@
                 <div class="slider-top">
                   <span class="slider-label">Dot Trail Size</span>
                   <div class="slider-val-box">
-                    <input type="number" class="slider-num" id="numDotTrail" min="1" max="100" step="0.5" value="6" />
+                    <input type="text" class="slider-num" id="numDotTrail" data-math="true" data-min="1" data-max="100" inputmode="decimal" autocomplete="off" value="6" />
                     <span class="slider-unit">px</span>
                   </div>
                 </div>
@@ -453,7 +471,7 @@
                 <div class="slider-top">
                   <span class="slider-label">X Label Size</span>
                   <div class="slider-val-box">
-                    <input type="number" class="slider-num" id="numXLabel" min="10" max="400" step="1" value="100" />
+                    <input type="text" class="slider-num" id="numXLabel" data-math="true" data-min="10" data-max="400" inputmode="decimal" autocomplete="off" value="100" />
                     <span class="slider-unit">%</span>
                   </div>
                 </div>
@@ -464,7 +482,7 @@
                 <div class="slider-top">
                   <span class="slider-label">Y Label Size</span>
                   <div class="slider-val-box">
-                    <input type="number" class="slider-num" id="numYLabel" min="10" max="400" step="1" value="100" />
+                    <input type="text" class="slider-num" id="numYLabel" data-math="true" data-min="10" data-max="400" inputmode="decimal" autocomplete="off" value="100" />
                     <span class="slider-unit">%</span>
                   </div>
                 </div>
@@ -488,7 +506,7 @@
                 <div class="slider-top">
                   <span class="slider-label">Posisi X Semua YLabel</span>
                   <div class="slider-val-box">
-                    <input type="number" class="slider-num" id="numYTrackX" min="0" max="3840" step="1" value="864" />
+                    <input type="text" class="slider-num" id="numYTrackX" data-math="true" data-min="0" data-max="7680" inputmode="decimal" autocomplete="off" value="864" />
                     <span class="slider-unit">px</span>
                   </div>
                 </div>
@@ -523,7 +541,7 @@
                 <div class="slider-top">
                   <span class="slider-label">Ukuran Stroke</span>
                   <div class="slider-val-box">
-                    <input type="number" class="slider-num" id="numHLineSize" min="0.5" max="50" step="0.5" value="1.5" disabled />
+                    <input type="text" class="slider-num" id="numHLineSize" data-math="true" data-min="0.5" data-max="50" inputmode="decimal" autocomplete="off" value="1.5" disabled />
                     <span class="slider-unit">px</span>
                   </div>
                 </div>

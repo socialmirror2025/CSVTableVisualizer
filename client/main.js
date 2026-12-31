@@ -23,6 +23,8 @@
     trackingActive: false,
     comps: [],
     pendingDeleteComp: "",
+    lockRatio: true,
+    aspectRatio: 1920 / 1080,
     busy: false,
     isAdjustingControl: false,
     lastSyncTs: 0
@@ -61,6 +63,7 @@
     fps: document.getElementById("fps"),
     compWidth: document.getElementById("compWidth"),
     compHeight: document.getElementById("compHeight"),
+    btnLockRatio: document.getElementById("btnLockRatio"),
     timingSummary: document.getElementById("timingSummary"),
     presetButtons: document.querySelectorAll("#secTiming .preset-btn"),
 
@@ -269,6 +272,173 @@
     }
   }
 
+  // ── After Effects-Style Safe Math Expression Evaluator (Zero eval) ──
+  // Supports +, -, *, /, x, ×, ÷, ^, %, parentheses, unary +/-, and comma/dot decimals.
+  function evaluateMathExpr(raw) {
+    if (raw === null || raw === undefined) return NaN;
+    var s = String(raw).trim();
+    if (!s) return NaN;
+
+    // Normalize common symbols & comma decimals
+    s = s
+      .replace(/,/g, ".")
+      .replace(/[×xX]/g, "*")
+      .replace(/÷/g, "/")
+      .replace(/\s+/g, "");
+
+    // Allow only safe arithmetic tokens
+    if (!/^[0-9.+\-*/^()%]+$/.test(s)) return NaN;
+
+    var pos = 0;
+    var len = s.length;
+
+    function parseExpr() {
+      var val = parseTerm();
+      while (pos < len && (s.charAt(pos) === "+" || s.charAt(pos) === "-")) {
+        var op = s.charAt(pos++);
+        var right = parseTerm();
+        val = op === "+" ? val + right : val - right;
+      }
+      return val;
+    }
+
+    function parseTerm() {
+      var val = parsePower();
+      while (pos < len && (s.charAt(pos) === "*" || s.charAt(pos) === "/")) {
+        var op = s.charAt(pos++);
+        var right = parsePower();
+        if (op === "/") {
+          if (right === 0) return NaN;
+          val = val / right;
+        } else {
+          val = val * right;
+        }
+      }
+      return val;
+    }
+
+    function parsePower() {
+      var base = parseUnary();
+      if (pos < len && s.charAt(pos) === "^") {
+        pos++;
+        var exp = parsePower();
+        return Math.pow(base, exp);
+      }
+      return base;
+    }
+
+    function parseUnary() {
+      if (pos < len && s.charAt(pos) === "+") {
+        pos++;
+        return parseUnary();
+      }
+      if (pos < len && s.charAt(pos) === "-") {
+        pos++;
+        return -parseUnary();
+      }
+      return parsePostfix();
+    }
+
+    function parsePostfix() {
+      var val = parsePrimary();
+      while (pos < len && s.charAt(pos) === "%") {
+        pos++;
+        val = val / 100;
+      }
+      return val;
+    }
+
+    function parsePrimary() {
+      if (pos < len && s.charAt(pos) === "(") {
+        pos++;
+        var inner = parseExpr();
+        if (pos >= len || s.charAt(pos) !== ")") return NaN;
+        pos++;
+        return inner;
+      }
+      var start = pos;
+      var hasDot = false;
+      while (pos < len) {
+        var ch = s.charAt(pos);
+        if (ch >= "0" && ch <= "9") {
+          pos++;
+        } else if (ch === "." && !hasDot) {
+          hasDot = true;
+          pos++;
+        } else {
+          break;
+        }
+      }
+      if (pos === start || (pos === start + 1 && hasDot)) return NaN;
+      return parseFloat(s.slice(start, pos));
+    }
+
+    var result = parseExpr();
+    if (pos !== len || isNaN(result) || !isFinite(result)) return NaN;
+    return Math.round(result * 10000) / 10000;
+  }
+
+  function resolveMathInput(inputEl) {
+    if (!inputEl) return NaN;
+    var raw = String(inputEl.value || "").trim();
+    var allowEmpty = inputEl.getAttribute("data-allow-empty") === "true";
+
+    if (!raw) {
+      if (allowEmpty) {
+        inputEl.dataset.lastValid = "";
+        return NaN;
+      }
+      if (inputEl.dataset.lastValid !== undefined) {
+        inputEl.value = inputEl.dataset.lastValid;
+        return parseFloat(inputEl.value);
+      }
+      return NaN;
+    }
+
+    var val = evaluateMathExpr(raw);
+    if (isNaN(val)) {
+      if (inputEl.dataset.lastValid !== undefined) {
+        inputEl.value = inputEl.dataset.lastValid;
+        return inputEl.value === "" ? NaN : parseFloat(inputEl.value);
+      }
+      return NaN;
+    }
+
+    var minAttr = inputEl.getAttribute("data-min");
+    var maxAttr = inputEl.getAttribute("data-max");
+    if (minAttr !== null && minAttr !== "") val = Math.max(parseFloat(minAttr), val);
+    if (maxAttr !== null && maxAttr !== "") val = Math.min(parseFloat(maxAttr), val);
+    if (inputEl.getAttribute("data-int") === "true") val = Math.round(val);
+
+    inputEl.value = String(val);
+    inputEl.dataset.lastValid = String(val);
+    return val;
+  }
+
+  function applyAspectRatioFrom(changedSide) {
+    if (!state.lockRatio) return;
+    var w = evaluateMathExpr(els.compWidth.value);
+    var h = evaluateMathExpr(els.compHeight.value);
+    if (changedSide === "width" && !isNaN(w) && w >= 100 && state.aspectRatio > 0) {
+      var nextH = Math.max(100, Math.round(w / state.aspectRatio));
+      els.compHeight.value = String(nextH);
+      els.compHeight.dataset.lastValid = String(nextH);
+    } else if (changedSide === "height" && !isNaN(h) && h >= 100 && state.aspectRatio > 0) {
+      var nextW = Math.max(100, Math.round(h * state.aspectRatio));
+      els.compWidth.value = String(nextW);
+      els.compWidth.dataset.lastValid = String(nextW);
+    }
+  }
+
+  function updateRatioLockUI() {
+    if (!els.btnLockRatio) return;
+    els.btnLockRatio.classList.toggle("is-locked", state.lockRatio);
+    els.btnLockRatio.setAttribute("aria-pressed", state.lockRatio ? "true" : "false");
+    els.btnLockRatio.title = state.lockRatio
+      ? "Rasio Lebar : Tinggi terkunci (klik untuk membuka)"
+      : "Kunci rasio Lebar : Tinggi";
+  }
+
   function formatNumberID(num, decimals) {
     if (isNaN(num)) return "0";
     var d = Math.max(0, Math.min(4, parseInt(decimals, 10) || 0));
@@ -307,15 +477,19 @@
   }
 
   function updateTimingSummary() {
-    var a = parseFloat(els.durAnim.value) || 4;
-    var c = parseFloat(els.durComp.value) || 6;
+    var a = evaluateMathExpr(els.durAnim.value);
+    if (isNaN(a) || a <= 0) a = 4;
+    var c = evaluateMathExpr(els.durComp.value);
+    if (isNaN(c) || c <= 0) c = 6;
     if (c < a) {
       c = a;
       els.durComp.value = String(c);
+      els.durComp.dataset.lastValid = String(c);
     }
-    var f = els.fps.value || "24";
-    var w = els.compWidth.value || "1920";
-    var h = els.compHeight.value || "1080";
+    var f = evaluateMathExpr(els.fps.value);
+    if (isNaN(f) || f <= 0) f = 24;
+    var w = Math.round(evaluateMathExpr(els.compWidth.value) || 1920);
+    var h = Math.round(evaluateMathExpr(els.compHeight.value) || 1080);
     els.timingSummary.textContent = a + "s · " + c + "s · " + f + "fps · " + w + "×" + h;
     syncAspectPresetButtons();
   }
@@ -425,7 +599,10 @@
         rng.value = String(val);
         updateSliderVisualFill(rng);
       }
-      if (num) num.value = String(val);
+      if (num) {
+        num.value = String(val);
+        num.dataset.lastValid = String(val);
+      }
     });
 
     // Sync colors & record committed baseline
@@ -939,6 +1116,11 @@
       return;
     }
 
+    // Resolve any pending math expressions in Generator inputs before generating
+    [els.minY, els.maxY, els.durAnim, els.durComp, els.fps, els.compWidth, els.compHeight].forEach(function (el) {
+      resolveMathInput(el);
+    });
+
     var modeLabel =
       state.mode === "line" ? "Line Chart" : (state.mode === "bar" ? "Bar Chart" : "Dot Moving");
 
@@ -1149,47 +1331,45 @@
         commitControlValue(item.effect, "slider", parseFloat(rng.value));
       });
 
-      // Numeric input: UI-only while typing, commit on Enter or clicking empty area (blur)
+      // Numeric input: supports AE math expressions (e.g. 100/2, 16+4), commits on Enter or blur
+      num.dataset.lastValid = num.value;
+
       num.addEventListener("focus", function () {
         state.isAdjustingControl = true;
+        num.dataset.lastValid = num.value;
       });
 
       num.addEventListener("input", function () {
-        var val = parseFloat(num.value);
+        var val = evaluateMathExpr(num.value);
         if (isNaN(val)) return;
         rng.value = String(val);
         updateSliderVisualFill(rng);
       });
 
+      function commitSliderMathInput() {
+        var val = resolveMathInput(num);
+        if (isNaN(val)) return;
+        rng.value = String(val);
+        updateSliderVisualFill(rng);
+        commitControlValue(item.effect, "slider", val);
+      }
+
       num.addEventListener("keydown", function (e) {
         if (e.key === "Enter") {
           e.preventDefault();
-          var val = parseFloat(num.value);
           state.isAdjustingControl = false;
-          if (!isNaN(val)) {
-            rng.value = String(val);
-            updateSliderVisualFill(rng);
-            commitControlValue(item.effect, "slider", val);
-          }
+          commitSliderMathInput();
           num.blur();
         }
       });
 
       num.addEventListener("blur", function () {
         state.isAdjustingControl = false;
-        var val = parseFloat(num.value);
-        if (isNaN(val)) return;
-        rng.value = String(val);
-        updateSliderVisualFill(rng);
-        commitControlValue(item.effect, "slider", val);
+        commitSliderMathInput();
       });
 
       num.addEventListener("change", function () {
-        var val = parseFloat(num.value);
-        if (isNaN(val)) return;
-        rng.value = String(val);
-        updateSliderVisualFill(rng);
-        commitControlValue(item.effect, "slider", val);
+        commitSliderMathInput();
       });
     });
 
@@ -1360,18 +1540,70 @@
       });
     });
 
-    // Aspect ratio presets
+    // Aspect ratio presets (also updates locked aspectRatio)
     Array.prototype.forEach.call(els.presetButtons, function (btn) {
       btn.addEventListener("click", function () {
-        els.compWidth.value = btn.getAttribute("data-w");
-        els.compHeight.value = btn.getAttribute("data-h");
+        var pw = parseInt(btn.getAttribute("data-w"), 10) || 1920;
+        var ph = parseInt(btn.getAttribute("data-h"), 10) || 1080;
+        els.compWidth.value = String(pw);
+        els.compWidth.dataset.lastValid = String(pw);
+        els.compHeight.value = String(ph);
+        els.compHeight.dataset.lastValid = String(ph);
+        state.aspectRatio = pw / ph;
         updateTimingSummary();
       });
     });
 
-    // Live timing summary updates
-    [els.durAnim, els.durComp, els.fps, els.compWidth, els.compHeight].forEach(function (input) {
-      input.addEventListener("input", updateTimingSummary);
+    // Chain Ratio Lock toggle
+    if (els.btnLockRatio) {
+      els.btnLockRatio.addEventListener("click", function () {
+        state.lockRatio = !state.lockRatio;
+        if (state.lockRatio) {
+          var cw = resolveMathInput(els.compWidth);
+          var ch = resolveMathInput(els.compHeight);
+          if (!isNaN(cw) && !isNaN(ch) && ch > 0) {
+            state.aspectRatio = cw / ch;
+          }
+        }
+        updateRatioLockUI();
+      });
+    }
+
+    // Bind AE-style math evaluation on Generator numeric fields (Enter / blur)
+    [els.minY, els.maxY, els.durAnim, els.durComp, els.fps, els.compWidth, els.compHeight].forEach(function (input) {
+      input.dataset.lastValid = input.value;
+
+      function applyGenMath() {
+        resolveMathInput(input);
+        if (input === els.compWidth) {
+          applyAspectRatioFrom("width");
+          if (!state.lockRatio) {
+            var w1 = evaluateMathExpr(els.compWidth.value);
+            var h1 = evaluateMathExpr(els.compHeight.value);
+            if (!isNaN(w1) && !isNaN(h1) && h1 > 0) state.aspectRatio = w1 / h1;
+          }
+        } else if (input === els.compHeight) {
+          applyAspectRatioFrom("height");
+          if (!state.lockRatio) {
+            var w2 = evaluateMathExpr(els.compWidth.value);
+            var h2 = evaluateMathExpr(els.compHeight.value);
+            if (!isNaN(w2) && !isNaN(h2) && h2 > 0) state.aspectRatio = w2 / h2;
+          }
+        }
+        updateTimingSummary();
+      }
+
+      input.addEventListener("focus", function () {
+        input.dataset.lastValid = input.value;
+      });
+      input.addEventListener("keydown", function (e) {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          applyGenMath();
+          input.blur();
+        }
+      });
+      input.addEventListener("blur", applyGenMath);
     });
 
     // Live indicator preview updates
@@ -1506,6 +1738,7 @@
   // ── Init ──
   function init() {
     syncHostTheme();
+    updateRatioLockUI();
     updateTimingSummary();
     updateIndicatorPreview();
     updateTrackingUI(false);

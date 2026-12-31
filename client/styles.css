@@ -607,6 +607,57 @@ input[type="number"]::-webkit-outer-spin-button {
   gap: 7px;
 }
 
+/* Width — Chain Lock — Height row */
+.dim-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 28px minmax(0, 1fr);
+  align-items: end;
+  gap: 6px;
+}
+
+.ratio-lock-btn {
+  appearance: none;
+  width: 28px;
+  height: 30px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-input);
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: all 140ms var(--ease);
+}
+
+.ratio-lock-btn:hover {
+  color: var(--text-primary);
+  border-color: var(--border-strong);
+  background: var(--bg-elevated);
+}
+
+.ratio-lock-btn.is-locked {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-color: var(--accent-border);
+}
+
+.ratio-lock-btn .icon-chain-unlocked {
+  display: block;
+}
+
+.ratio-lock-btn .icon-chain-locked {
+  display: none;
+}
+
+.ratio-lock-btn.is-locked .icon-chain-locked {
+  display: block;
+}
+
+.ratio-lock-btn.is-locked .icon-chain-unlocked {
+  display: none;
+}
+
 .mt-8 {
   margin-top: 8px;
 }
@@ -1027,7 +1078,7 @@ input[type="number"]::-webkit-outer-spin-button {
 }
 
 .slider-num {
-  width: 44px !important;
+  width: 52px !important;
   height: 100% !important;
   border: none !important;
   background: transparent !important;
