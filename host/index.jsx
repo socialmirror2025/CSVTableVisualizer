@@ -1418,8 +1418,10 @@ $.global.CSVTableVisualizer = (function () {
 
   function removeLayersWithPrefix(comp, prefix) {
     for (var i = comp.numLayers; i >= 1; i--) {
-      if (comp.layer(i).name.indexOf(prefix) === 0) {
-        comp.layer(i).remove();
+      var lyr = comp.layer(i);
+      if (lyr.name.indexOf(prefix) === 0) {
+        try { if (lyr.locked) lyr.locked = false; } catch (eL) {}
+        lyr.remove();
       }
     }
   }
@@ -1440,7 +1442,16 @@ $.global.CSVTableVisualizer = (function () {
 
     function moveLayerToTop(name) {
       if (layerExists(comp, name)) {
-        comp.layer(name).moveToBeginning();
+        var lyr = comp.layer(name);
+        var wasLocked = false;
+        try {
+          wasLocked = !!lyr.locked;
+          if (wasLocked) lyr.locked = false;
+        } catch (eU) {}
+        lyr.moveToBeginning();
+        if (wasLocked) {
+          try { lyr.locked = true; } catch (eR) {}
+        }
       }
     }
 
@@ -1475,6 +1486,7 @@ $.global.CSVTableVisualizer = (function () {
     moveLayerToTop("Value_Indikator_BG");
     moveLayerToTop("Value_Indikator");
     moveLayerToTop("Chart_Title");
+    moveLayerToTop("Tracking_Guide_9x16");
     moveLayerToTop("Chart_Mover");
     moveLayerToTop("Control");
 
@@ -3456,6 +3468,61 @@ $.global.CSVTableVisualizer = (function () {
     bgLayer.moveToEnd();
   }
 
+  // ── GUIDE LAYER 9:16 (FIT TO COMP HEIGHT, DASHED STROKE, LOCKED, VISIBLE ONLY IN TRACKING) ──
+  function buildTrackingGuide9x16(comp, visible) {
+    removeLayersWithPrefix(comp, "Tracking_Guide_9x16");
+
+    var guideLayer = comp.layers.addShape();
+    guideLayer.name = "Tracking_Guide_9x16";
+
+    var posProp = guideLayer.property("Transform").property("Position");
+    posProp.setValue([comp.width / 2, comp.height / 2]);
+    posProp.expression = "[thisComp.width / 2, thisComp.height / 2];";
+
+    var contents = guideLayer.property("Contents");
+    var grp = contents.addProperty("ADBE Vector Group");
+    grp.name = "Guide_Frame_9x16";
+    var grpContents = grp.property("Contents");
+
+    var rect = grpContents.addProperty("ADBE Vector Shape - Rect");
+    var guideW = (comp.height * 9) / 16;
+    rect.property("Size").setValue([guideW, comp.height]);
+    rect.property("Size").expression = "[thisComp.height * 9 / 16, thisComp.height];";
+    rect.property("Position").setValue([0, 0]);
+
+    var stroke = grpContents.addProperty("ADBE Vector Graphic - Stroke");
+    stroke.property("Color").setValue(hex(251, 191, 36)); // #FBBF24 warm amber guide
+    stroke.property("Stroke Width").setValue(1.5);
+    stroke.property("Opacity").setValue(65);
+
+    try {
+      var dashes = stroke.property("Dashes");
+      var d1 = dashes.addProperty("ADBE Vector Stroke Dash 1");
+      var g1 = dashes.addProperty("ADBE Vector Stroke Gap 1");
+      d1.setValue(10);
+      g1.setValue(8);
+    } catch (eDash) {}
+
+    guideLayer = collapseShapeLayer(guideLayer, "Tracking_Guide_9x16", null, null);
+    try { guideLayer.guideLayer = true; } catch (eGuide) {}
+    try { guideLayer.enabled = !!visible; } catch (eEn) {}
+    try { guideLayer.locked = true; } catch (eLock) {}
+    return guideLayer;
+  }
+
+  function setTrackingGuideVisibility(comp, visible) {
+    if (!comp) return;
+    if (!layerExists(comp, "Tracking_Guide_9x16")) {
+      buildTrackingGuide9x16(comp, !!visible);
+      return;
+    }
+    var lyr = comp.layer("Tracking_Guide_9x16");
+    try { if (lyr.locked) lyr.locked = false; } catch (eU) {}
+    try { lyr.guideLayer = true; } catch (eG) {}
+    try { lyr.enabled = !!visible; } catch (eE) {}
+    try { lyr.locked = true; } catch (eL) {}
+  }
+
   // ── FUNGSI INTI TRACKING & CENTERING ──
   var TRACKING_VERTICAL_YLABEL_X = 764;
   var TRACKING_VERTICAL_IND_POS = [1119, 897];
@@ -3515,6 +3582,10 @@ $.global.CSVTableVisualizer = (function () {
       if (ctrl && meta.preTrackIndPos !== undefined) {
         delete meta.preTrackIndPos;
         writeBuildMeta(ctrl, meta);
+      }
+
+      if (layerExists(comp, "Tracking_Guide_9x16")) {
+        setTrackingGuideVisibility(comp, false);
       }
     }
   }
@@ -3608,6 +3679,7 @@ $.global.CSVTableVisualizer = (function () {
       "}";
 
     mover.property("Transform").property("Position").expression = expr;
+    setTrackingGuideVisibility(comp, true);
     organizeLayers(comp);
   }
 
@@ -4558,6 +4630,12 @@ $.global.CSVTableVisualizer = (function () {
           buildTrackingHLine(comp);
         }
 
+        if (!layerExists(comp, "Tracking_Guide_9x16")) {
+          buildTrackingGuide9x16(comp, wasTracking);
+        } else {
+          setTrackingGuideVisibility(comp, wasTracking);
+        }
+
         var hlMin = data[0].nilai;
         var hlMax = data[0].nilai;
         for (var hli = 1; hli < data.length; hli++) {
@@ -4913,6 +4991,12 @@ $.global.CSVTableVisualizer = (function () {
 
         if (!layerExists(comp, "Tracking_HLine") || meta.dimSig !== dimSig) {
           buildTrackingHLine(comp);
+        }
+
+        if (!layerExists(comp, "Tracking_Guide_9x16")) {
+          buildTrackingGuide9x16(comp, wasTracking);
+        } else {
+          setTrackingGuideVisibility(comp, wasTracking);
         }
 
         var hlMin = data[0].nilai;
@@ -5508,7 +5592,10 @@ $.global.CSVTableVisualizer = (function () {
           return stringifyJSON({ ok: false, message: "Layer " + lineName + " tidak ditemukan." });
         }
         for (var i = 1; i <= comp.numLayers; i++) {
-          comp.layer(i).selected = (comp.layer(i).name === lineName);
+          var sLyr = comp.layer(i);
+          if (!sLyr.locked) {
+            try { sLyr.selected = (sLyr.name === lineName); } catch (eSel) {}
+          }
         }
         return stringifyJSON({
           ok: true,
