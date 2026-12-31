@@ -811,6 +811,44 @@ $.global.CSVTableVisualizer = (function () {
     }
   }
 
+  function ensureIndicatorEffects(ctrlLayer) {
+    var sliders = [
+      { name: "Indicator Size", val: 100 },
+      { name: "Indicator Radius", val: 8 },
+      { name: "Indicator BG Opacity", val: 90 },
+      { name: "Indicator Align", val: 1 } // 0 = left, 1 = center, 2 = right
+    ];
+    for (var i = 0; i < sliders.length; i++) {
+      var sfx = getEffectSafe(ctrlLayer, sliders[i].name);
+      if (!sfx) {
+        sfx = ctrlLayer.property("Effects").addProperty("ADBE Slider Control");
+        sfx.name = sliders[i].name;
+        sfx.property("Slider").setValue(sliders[i].val);
+      }
+    }
+
+    var cbFx = getEffectSafe(ctrlLayer, "Indicator Fixed BG");
+    if (!cbFx) {
+      cbFx = ctrlLayer.property("Effects").addProperty("ADBE Checkbox Control");
+      cbFx.name = "Indicator Fixed BG";
+      cbFx.property("Checkbox").setValue(1);
+    }
+
+    var txtCol = getEffectSafe(ctrlLayer, "Indicator Text Color");
+    if (!txtCol) {
+      txtCol = ctrlLayer.property("Effects").addProperty("ADBE Color Control");
+      txtCol.name = "Indicator Text Color";
+      try { txtCol.property("Color").setValue(hex(255, 255, 255)); } catch (e) {}
+    }
+
+    var bgCol = getEffectSafe(ctrlLayer, "Indicator BG Color");
+    if (!bgCol) {
+      bgCol = ctrlLayer.property("Effects").addProperty("ADBE Color Control");
+      bgCol.name = "Indicator BG Color";
+      try { bgCol.property("Color").setValue(hex(10, 29, 38)); } catch (e) {}
+    }
+  }
+
   // Reusable AE expression header for dynamic pixel margin layout calculation
   var MARGIN_EXPR_HEADER =
     "var _ctrl = thisComp.layer('Control');\n" +
@@ -883,6 +921,15 @@ $.global.CSVTableVisualizer = (function () {
       trackingHLineSize: readSlider("Tracking H-Line Size", 1.5),
       trackingHLineColor: readColor("Tracking H-Line Color", readColor("Line color", "#40c4ff")),
       trackingHLineDash: readCheckbox("Tracking H-Line Dash", true),
+      hasIndicator: layerExists(comp, "Value_Indikator"),
+      indicatorVisible: layerExists(comp, "Value_Indikator") ? !!comp.layer("Value_Indikator").enabled : false,
+      indicatorAlign: Math.round(readSlider("Indicator Align", 1)),
+      indicatorFixedBG: readCheckbox("Indicator Fixed BG", true),
+      indicatorSize: readSlider("Indicator Size", 100),
+      indicatorRadius: readSlider("Indicator Radius", 8),
+      indicatorBgOpacity: readSlider("Indicator BG Opacity", 90),
+      indicatorTextColor: readColor("Indicator Text Color", "#ffffff"),
+      indicatorBgColor: readColor("Indicator BG Color", "#0a1d26"),
       lineColor: readColor("Line color", "#40c4ff"),
       barColor: readColor("Bar color", "#64ff64"),
       dotColor: readColor("Dot color", "#ff6464"),
@@ -898,6 +945,7 @@ $.global.CSVTableVisualizer = (function () {
       ensureTrackXSlider(ctrlLayer, comp);
       ensureAllTrackingHLineEffects(ctrlLayer);
       ensureMarginSliders(ctrlLayer, comp);
+      ensureIndicatorEffects(ctrlLayer);
     } else {
       ctrlLayer = comp.layers.addNull();
       ctrlLayer.name = "Control";
@@ -928,6 +976,7 @@ $.global.CSVTableVisualizer = (function () {
       fxYLabelSize.property("Slider").setValue(100);
 
       ensureMarginSliders(ctrlLayer, comp);
+      ensureIndicatorEffects(ctrlLayer);
 
       var fxYTrackX = ctrlLayer.property("Effects").addProperty("ADBE Slider Control");
       fxYTrackX.name = "Y Label Track X";
@@ -1522,32 +1571,150 @@ $.global.CSVTableVisualizer = (function () {
     }
   }
 
+  function buildIndicatorBgExpressions(bgLayer, fixedW, fixedH, fixedTop) {
+    try {
+      var bgShapes = bgLayer.property("Contents").property("Background_Box").property("Contents");
+      var rectShape = bgShapes.property("ADBE Vector Shape - Rect");
+      var rc = bgShapes.property("ADBE Vector Filter - RC");
+      var rectFill = bgShapes.property("ADBE Vector Graphic - Fill");
+
+      var fw = Math.max(20, Math.ceil(fixedW));
+      var fh = Math.max(16, Math.ceil(fixedH));
+      var fTop = Number(fixedTop).toFixed(2);
+
+      rectShape.property("Size").expression =
+        "try {\n" +
+        "    var t = thisComp.layer('Value_Indikator');\n" +
+        "    var s = t.sourceRectAtTime(time, false);\n" +
+        "    var fixed = (thisComp.layer('Control').effect('Indicator Fixed BG')('Checkbox') == 1);\n" +
+        "    var w = fixed ? Math.max(" + fw + ", s.width) : s.width;\n" +
+        "    var h = fixed ? Math.max(" + fh + ", s.height) : s.height;\n" +
+        "    [w + 32, h + 18];\n" +
+        "} catch(e) { value; }";
+
+      rectShape.property("Position").expression =
+        "try {\n" +
+        "    var t = thisComp.layer('Value_Indikator');\n" +
+        "    var s = t.sourceRectAtTime(time, false);\n" +
+        "    var ctrl = thisComp.layer('Control');\n" +
+        "    var fixed = (ctrl.effect('Indicator Fixed BG')('Checkbox') == 1);\n" +
+        "    if (!fixed) {\n" +
+        "        [s.left + s.width / 2, s.top + s.height / 2];\n" +
+        "    } else {\n" +
+        "        var align = Math.round(ctrl.effect('Indicator Align')('Slider'));\n" +
+        "        var w = Math.max(" + fw + ", s.width);\n" +
+        "        var h = Math.max(" + fh + ", s.height);\n" +
+        "        var cx = (align === 0) ? (w / 2) : ((align === 2) ? -(w / 2) : 0);\n" +
+        "        var cy = (" + fTop + ") + h / 2;\n" +
+        "        [cx, cy];\n" +
+        "    }\n" +
+        "} catch(e) { value; }";
+
+      rc.property("Radius").expression =
+        "try { Math.max(0, thisComp.layer('Control').effect('Indicator Radius')('Slider')); } catch(e) { 8; }";
+
+      rectFill.property("Color").expression =
+        "try { thisComp.layer('Control').effect('Indicator BG Color')('Color'); } catch(e) { var c = thisComp.layer('Control').effect('Line color')('Color'); [c[0]*0.15, c[1]*0.15, c[2]*0.15, 1]; }";
+
+      rectFill.property("Opacity").expression =
+        "try { Math.min(100, Math.max(0, thisComp.layer('Control').effect('Indicator BG Opacity')('Slider'))); } catch(e) { 90; }";
+    } catch (e) {}
+  }
+
+  function measureIndicatorMaxRect(tagLayer, widestStr) {
+    var srcProp = tagLayer.property("Source Text");
+    var hadExpr = false;
+    try {
+      if (srcProp.expression && srcProp.expressionEnabled) {
+        hadExpr = true;
+        srcProp.expressionEnabled = false;
+      }
+    } catch (e1) {}
+
+    var prevDoc = srcProp.value;
+    var prevText = prevDoc.text;
+    var maxRect = { width: 120, height: 28, top: -22 };
+
+    try {
+      var tempDoc = srcProp.value;
+      tempDoc.text = widestStr || "88.888,88";
+      srcProp.setValue(tempDoc);
+      maxRect = tagLayer.sourceRectAtTime(0, false);
+    } catch (e2) {}
+
+    try {
+      var restoreDoc = srcProp.value;
+      restoreDoc.text = prevText || "Value";
+      srcProp.setValue(restoreDoc);
+    } catch (e3) {}
+
+    if (hadExpr) {
+      try { srcProp.expressionEnabled = true; } catch (e4) {}
+    }
+
+    return maxRect;
+  }
+
   function buildValueIndikatorManual(comp, data, duration, prefix, suffix, numDecimals) {
     removeLayersWithPrefix(comp, "Value_Indikator");
 
     var m = getLayoutMetrics(comp);
+    var ctrlLayer = getOrCreateControlLayer(comp, 24);
+    ensureIndicatorEffects(ctrlLayer);
 
     var vals = [];
-    for (var i = 0; i < data.length; i++) vals.push(data[i].nilai);
+    var maxAbsVal = 0;
+    var hasNegative = false;
+    for (var i = 0; i < data.length; i++) {
+      vals.push(data[i].nilai);
+      if (Math.abs(data[i].nilai) > maxAbsVal) maxAbsVal = Math.abs(data[i].nilai);
+      if (data[i].nilai < 0) hasNegative = true;
+    }
     var dataArrayString = "[" + vals.join(",") + "]";
 
-    var prefEsc = String(prefix || "").replace(/\\/g, "\\\\").replace(/'/g, "\\'");
-    var suffEsc = String(suffix || "").replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+    var d = Math.max(0, Math.min(4, parseInt(numDecimals, 10) || 0));
+    var prefStr = String(prefix || "");
+    var suffStr = String(suffix || "");
+    var prefEsc = prefStr.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+    var suffEsc = suffStr.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
 
-    var tagLayer = comp.layers.addText("Value");
+    // Build widest possible sample string (replacing digits with "8") for anti-jitter Fixed BG
+    var sampleMaxFormatted = formatCurrency(hasNegative ? -maxAbsVal : maxAbsVal, d);
+    var widestStr = prefStr + sampleMaxFormatted.replace(/[0-9]/g, "8") + suffStr;
+
+    var alignVal = 1;
+    try {
+      alignVal = Math.round(getEffectSafe(ctrlLayer, "Indicator Align").property("Slider").value);
+    } catch (eA) {}
+    var justif =
+      alignVal === 0
+        ? ParagraphJustification.LEFT_JUSTIFY
+        : (alignVal === 2 ? ParagraphJustification.RIGHT_JUSTIFY : ParagraphJustification.CENTER_JUSTIFY);
+
+    var tagLayer = comp.layers.addText(widestStr);
     tagLayer.name = "Value_Indikator";
+    tagLayer.comment = widestStr;
 
     var tagTextProp = tagLayer.property("Source Text");
     var tagTextVal = tagTextProp.value;
     tagTextVal.resetCharStyle();
     tagTextVal.fontSize = 24;
     tagTextVal.fillColor = [1, 1, 1];
-    tagTextVal.justification = ParagraphJustification.CENTER_JUSTIFY;
+    tagTextVal.justification = justif;
     tagTextProp.setValue(tagTextVal);
 
+    // Measure max text bounding box before enabling live expression
+    var maxRect = tagLayer.sourceRectAtTime(0, false);
+
+    // Live text color via Fill effect linked to Control -> Indicator Text Color
+    try {
+      var fillFx = tagLayer.property("Effects").addProperty("ADBE Fill");
+      fillFx.name = "Indicator Text Fill";
+      fillFx.property("Color").expression =
+        "try { thisComp.layer('Control').effect('Indicator Text Color')('Color'); } catch(e) { [1, 1, 1, 1]; }";
+    } catch (eFill) {}
+
     // Sub-pixel accurate value mapping (margin-aware):
-    // Maps exact X coordinate of pointOnPath(trimEnd/100) to uniform data index using live Margins.
-    var d = Math.max(0, Math.min(4, parseInt(numDecimals, 10) || 0));
     tagTextProp.expression =
       "var progress = 0;\n" +
       "try {\n" +
@@ -1582,8 +1749,10 @@ $.global.CSVTableVisualizer = (function () {
       "'" + prefEsc + "' + (isNeg ? '-' : '') + mainStr + decStr + '" + suffEsc + "';";
 
     tagLayer.property("Transform").property("Position").setValue([m.w / 2, (m.h / 2) - 150]);
+    tagLayer.property("Transform").property("Scale").expression =
+      "try { var s = thisComp.layer('Control').effect('Indicator Size')('Slider'); [s, s]; } catch(e) { value; }";
 
-    // Real ShapeLayer background box parented to Value_Indikator so it renders properly & follows drags
+    // Real ShapeLayer background box parented to Value_Indikator
     var bgLayer = comp.layers.addShape();
     bgLayer.name = "Value_Indikator_BG";
     bgLayer.parent = tagLayer;
@@ -1594,29 +1763,18 @@ $.global.CSVTableVisualizer = (function () {
     bgGroup.name = "Background_Box";
     var bgShapes = bgGroup.property("Contents");
 
-    var rectShape = bgShapes.addProperty("ADBE Vector Shape - Rect");
-    rectShape.property("Size").expression =
-      "var t = thisComp.layer('Value_Indikator');\n" +
-      "var s = t.sourceRectAtTime(time, false);\n" +
-      "[s.width + 32, s.height + 18];";
-    rectShape.property("Position").expression =
-      "var t = thisComp.layer('Value_Indikator');\n" +
-      "var s = t.sourceRectAtTime(time, false);\n" +
-      "[s.left + s.width / 2, s.top + s.height / 2];";
-
+    bgShapes.addProperty("ADBE Vector Shape - Rect");
     bgShapes.addProperty("ADBE Vector Filter - RC").property("Radius").setValue(8);
-
-    var rectFill = bgShapes.addProperty("ADBE Vector Graphic - Fill");
-    rectFill.property("Color").expression =
-      "var c = thisComp.layer('Control').effect('Line color')('Color');\n" +
-      "[c[0] * 0.15, c[1] * 0.15, c[2] * 0.15, 1];";
-    rectFill.property("Opacity").setValue(90);
+    bgShapes.addProperty("ADBE Vector Graphic - Fill");
 
     var rectStroke = bgShapes.addProperty("ADBE Vector Graphic - Stroke");
     rectStroke.property("Color").expression =
-      "thisComp.layer('Control').effect('Line color')('Color');";
+      "try { thisComp.layer('Control').effect('Line color')('Color'); } catch(e) { [0.25, 0.77, 1, 1]; }";
     rectStroke.property("Stroke Width").setValue(1);
-    rectStroke.property("Opacity").setValue(30);
+    rectStroke.property("Opacity").expression =
+      "try { var op = thisComp.layer('Control').effect('Indicator BG Opacity')('Slider'); Math.min(35, op * 0.35); } catch(e) { 30; }";
+
+    buildIndicatorBgExpressions(bgLayer, maxRect.width, maxRect.height, maxRect.top);
   }
 
   function addChartTitle(comp, titleText) {
@@ -1889,6 +2047,18 @@ $.global.CSVTableVisualizer = (function () {
         } else if (!fx && (effectName === "Margin Left" || effectName === "Margin Right" || effectName === "Margin Top" || effectName === "Margin Bottom")) {
           ensureMarginSliders(ctrl, actC);
           fx = getEffectSafe(ctrl, effectName);
+        } else if (
+          !fx &&
+          (effectName === "Indicator Size" ||
+            effectName === "Indicator Radius" ||
+            effectName === "Indicator BG Opacity" ||
+            effectName === "Indicator Align" ||
+            effectName === "Indicator Fixed BG" ||
+            effectName === "Indicator Text Color" ||
+            effectName === "Indicator BG Color")
+        ) {
+          ensureIndicatorEffects(ctrl);
+          fx = getEffectSafe(ctrl, effectName);
         } else if (!fx && effectName === "Tracking H-Line Size") {
           fx = ensureTrackingHLineSize(ctrl);
         } else if (!fx && effectName === "Tracking H-Line Color") {
@@ -1997,6 +2167,99 @@ $.global.CSVTableVisualizer = (function () {
           try { app.endUndoGroup(); } catch (err2) {}
         }
         return stringifyJSON({ ok: false, message: "Gagal mengubah control: " + e.message });
+      }
+    },
+
+    setIndicatorAlign: function (encodedPayload) {
+      var undoStarted = false;
+      try {
+        var params = decodePayload(encodedPayload);
+        var target = resolveTargetComp();
+        var comp = target.comp;
+        if (!comp || !layerExists(comp, "Value_Indikator")) {
+          return stringifyJSON({ ok: false, message: "Layer Value_Indikator tidak ditemukan." });
+        }
+
+        var align = parseInt(params.align, 10);
+        if (isNaN(align) || align < 0 || align > 2) align = 1;
+        var justif =
+          align === 0
+            ? ParagraphJustification.LEFT_JUSTIFY
+            : (align === 2 ? ParagraphJustification.RIGHT_JUSTIFY : ParagraphJustification.CENTER_JUSTIFY);
+
+        app.beginUndoGroup("CSVTableVisualizer: Alignment Value Indikator");
+        undoStarted = true;
+
+        var ctrl = comp.layer("Control");
+        ensureIndicatorEffects(ctrl);
+        getEffectSafe(ctrl, "Indicator Align").property("Slider").setValue(align);
+
+        var tagLayer = comp.layer("Value_Indikator");
+        var srcProp = tagLayer.property("Source Text");
+        var hadExpr = false;
+        try {
+          if (srcProp.expression && srcProp.expressionEnabled) {
+            hadExpr = true;
+            srcProp.expressionEnabled = false;
+          }
+        } catch (e1) {}
+
+        var td = srcProp.value;
+        td.justification = justif;
+        srcProp.setValue(td);
+
+        if (hadExpr) {
+          try { srcProp.expressionEnabled = true; } catch (e2) {}
+        }
+
+        app.endUndoGroup();
+        undoStarted = false;
+
+        var labelAlign = align === 0 ? "Kiri" : (align === 2 ? "Kanan" : "Tengah");
+        return stringifyJSON(buildStateSnapshot({ message: "Alignment Value Indikator → " + labelAlign + "." }));
+      } catch (e) {
+        if (undoStarted) {
+          try { app.endUndoGroup(); } catch (err2) {}
+        }
+        return stringifyJSON({ ok: false, message: "Gagal mengubah alignment: " + e.message });
+      }
+    },
+
+    toggleIndicatorVisibility: function (encodedPayload) {
+      var undoStarted = false;
+      try {
+        var params = decodePayload(encodedPayload);
+        var target = resolveTargetComp();
+        var comp = target.comp;
+        if (!comp || !layerExists(comp, "Value_Indikator")) {
+          return stringifyJSON({ ok: false, message: "Layer Value_Indikator tidak ditemukan." });
+        }
+
+        var nextEnabled = params.enabled !== undefined
+          ? !!params.enabled
+          : !comp.layer("Value_Indikator").enabled;
+
+        app.beginUndoGroup("CSVTableVisualizer: Toggle Value Indikator");
+        undoStarted = true;
+
+        comp.layer("Value_Indikator").enabled = nextEnabled;
+        if (layerExists(comp, "Value_Indikator_BG")) {
+          comp.layer("Value_Indikator_BG").enabled = nextEnabled;
+        }
+
+        app.endUndoGroup();
+        undoStarted = false;
+
+        return stringifyJSON(
+          buildStateSnapshot({
+            message: nextEnabled ? "Value Indikator ditampilkan." : "Value Indikator disembunyikan."
+          })
+        );
+      } catch (e) {
+        if (undoStarted) {
+          try { app.endUndoGroup(); } catch (err2) {}
+        }
+        return stringifyJSON({ ok: false, message: "Gagal toggle Value Indikator: " + e.message });
       }
     },
 
@@ -2157,6 +2420,16 @@ $.global.CSVTableVisualizer = (function () {
                   xRect.left + xRect.width / 2,
                   xRect.top
                 ]);
+              }
+            } else if (matchKind === "value") {
+              if (layerExists(comp, "Value_Indikator_BG")) {
+                var newMaxRect = measureIndicatorMaxRect(lyr, lyr.comment || "88.888,88");
+                buildIndicatorBgExpressions(
+                  comp.layer("Value_Indikator_BG"),
+                  newMaxRect.width,
+                  newMaxRect.height,
+                  newMaxRect.top
+                );
               }
             }
           } catch (eAnchor) {}
@@ -2486,10 +2759,11 @@ $.global.CSVTableVisualizer = (function () {
         app.endUndoGroup();
         undoStarted = false;
 
-        return stringifyJSON({
-          ok: true,
-          message: "Value Indikator + Background Box ditambahkan ke '" + comp.name + "'."
-        });
+        return stringifyJSON(
+          buildStateSnapshot({
+            message: "Value Indikator + Background Box ditambahkan ke '" + comp.name + "'."
+          })
+        );
       } catch (err) {
         if (undoStarted) {
           try { app.endUndoGroup(); } catch (err2) {}

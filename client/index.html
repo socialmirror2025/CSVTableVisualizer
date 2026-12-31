@@ -583,7 +583,99 @@
             </div>
           </section>
 
-          <!-- 4. Tracking HUD (Dedicated YLabel X Controller) -->
+          <!-- 5. Style Value Indikator -->
+          <section class="card" id="indicatorStyleCard">
+            <div class="section-head">
+              <span class="section-label">Style Value Indikator</span>
+              <label class="switch" aria-label="Toggle Visibilitas Value Indikator" title="Tampilkan / sembunyikan Value Indikator">
+                <input type="checkbox" id="chkIndVisible" disabled />
+                <span class="switch-track"></span>
+              </label>
+            </div>
+
+            <div class="ind-body is-disabled" id="indStyleBody">
+              <div class="field">
+                <span class="field-label">Alignment Teks</span>
+                <div class="segmented seg-3" id="indAlignGroup" role="radiogroup" aria-label="Alignment Value Indikator">
+                  <button type="button" class="seg-btn" data-align="0" disabled>Kiri</button>
+                  <button type="button" class="seg-btn active" data-align="1" disabled>Tengah</button>
+                  <button type="button" class="seg-btn" data-align="2" disabled>Kanan</button>
+                </div>
+              </div>
+
+              <div class="switch-row compact-switch">
+                <div class="switch-copy">
+                  <span class="switch-title">Kunci Lebar Kotak</span>
+                  <span class="switch-sub">Cegah kotak bergetar saat angka berubah</span>
+                </div>
+                <label class="switch" aria-label="Toggle Kunci Lebar Kotak">
+                  <input type="checkbox" id="chkIndFixedBg" checked disabled />
+                  <span class="switch-track"></span>
+                </label>
+              </div>
+
+              <div class="color-grid mt-8">
+                <label class="color-tile compact">
+                  <input type="color" id="ctrlIndTextColor" data-effect="Indicator Text Color" value="#ffffff" disabled />
+                  <span class="color-swatch" id="swatchIndTextColor"></span>
+                  <span class="color-meta">
+                    <span class="color-name">Teks</span>
+                    <span class="color-hex" id="hexIndTextColor">#FFFFFF</span>
+                  </span>
+                </label>
+
+                <label class="color-tile compact">
+                  <input type="color" id="ctrlIndBgColor" data-effect="Indicator BG Color" value="#0a1d26" disabled />
+                  <span class="color-swatch" id="swatchIndBgColor"></span>
+                  <span class="color-meta">
+                    <span class="color-name">Kotak</span>
+                    <span class="color-hex" id="hexIndBgColor">#0A1D26</span>
+                  </span>
+                </label>
+              </div>
+
+              <div class="slider-row mt-8" data-effect="Indicator Size">
+                <div class="slider-top">
+                  <span class="slider-label">Ukuran Indikator</span>
+                  <div class="slider-val-box">
+                    <input type="text" class="slider-num" id="numIndSize" data-math="true" data-min="20" data-max="400" inputmode="decimal" autocomplete="off" value="100" disabled />
+                    <span class="slider-unit">%</span>
+                  </div>
+                </div>
+                <input type="range" class="slider-range" id="rngIndSize" min="40" max="250" step="1" value="100" disabled />
+              </div>
+
+              <div class="margin-grid mt-8">
+                <div class="slider-row compact" data-effect="Indicator Radius">
+                  <div class="slider-top">
+                    <span class="slider-label">Radius</span>
+                    <div class="slider-val-box">
+                      <input type="text" class="slider-num" id="numIndRadius" data-math="true" data-min="0" data-max="80" data-int="true" inputmode="decimal" autocomplete="off" value="8" disabled />
+                      <span class="slider-unit">px</span>
+                    </div>
+                  </div>
+                  <input type="range" class="slider-range" id="rngIndRadius" min="0" max="40" step="1" value="8" disabled />
+                </div>
+
+                <div class="slider-row compact" data-effect="Indicator BG Opacity">
+                  <div class="slider-top">
+                    <span class="slider-label">Opasitas</span>
+                    <div class="slider-val-box">
+                      <input type="text" class="slider-num" id="numIndOpacity" data-math="true" data-min="0" data-max="100" data-int="true" inputmode="decimal" autocomplete="off" value="90" disabled />
+                      <span class="slider-unit">%</span>
+                    </div>
+                  </div>
+                  <input type="range" class="slider-range" id="rngIndOpacity" min="0" max="100" step="1" value="90" disabled />
+                </div>
+              </div>
+            </div>
+
+            <p class="ind-empty-hint" id="indEmptyHint">
+              Belum ada Value Indikator di comp ini — tambahkan dari tab Generator.
+            </p>
+          </section>
+
+          <!-- 6. Tracking HUD (Dedicated YLabel X Controller) -->
           <section class="card tracking-card" id="trackingHudCard">
             <div class="section-head">
               <span class="section-label">Tracking HUD · YLabel X</span>

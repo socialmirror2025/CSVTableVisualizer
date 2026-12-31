@@ -813,6 +813,14 @@ input[type="number"]::-webkit-outer-spin-button {
   border: 1px solid var(--border-subtle);
 }
 
+.segmented.seg-3 {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+.segmented.seg-3 .seg-btn {
+  font-family: inherit;
+}
+
 .seg-btn {
   appearance: none;
   height: 24px;
@@ -1448,6 +1456,34 @@ input[type="range"].slider-range:disabled {
 
 .btn-full {
   width: 100%;
+}
+
+/* ── Value Indikator Style Card ── */
+.ind-body {
+  display: flex;
+  flex-direction: column;
+  transition: opacity 160ms var(--ease);
+}
+
+.ind-body.is-disabled {
+  opacity: 0.42;
+  pointer-events: none;
+}
+
+.switch-row.compact-switch {
+  margin-top: 9px;
+  padding-top: 9px;
+}
+
+.ind-empty-hint {
+  margin: 8px 0 0;
+  font-size: 10.5px;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+.ind-empty-hint.hidden {
+  display: none;
 }
 
 /* ── Small / Icon Buttons ── */

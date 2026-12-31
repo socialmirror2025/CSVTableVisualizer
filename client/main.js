@@ -106,6 +106,12 @@
     hLineStyleBox: document.getElementById("hLineStyleBox"),
     chkHLineDash: document.getElementById("chkHLineDash"),
 
+    chkIndVisible: document.getElementById("chkIndVisible"),
+    indStyleBody: document.getElementById("indStyleBody"),
+    indEmptyHint: document.getElementById("indEmptyHint"),
+    indAlignButtons: document.querySelectorAll("#indAlignGroup .seg-btn"),
+    chkIndFixedBg: document.getElementById("chkIndFixedBg"),
+
     fontDetectBadge: document.getElementById("fontDetectBadge"),
     fontPreviewBox: document.getElementById("fontPreviewBox"),
     fontDisplayName: document.getElementById("fontDisplayName"),
@@ -136,7 +142,10 @@
     { key: "marginTop", effect: "Margin Top", rng: "rngMarginTop", num: "numMarginTop" },
     { key: "marginBottom", effect: "Margin Bottom", rng: "rngMarginBottom", num: "numMarginBottom" },
     { key: "yLabelTrackX", effect: "Y Label Track X", rng: "rngYTrackX", num: "numYTrackX" },
-    { key: "trackingHLineSize", effect: "Tracking H-Line Size", rng: "rngHLineSize", num: "numHLineSize" }
+    { key: "trackingHLineSize", effect: "Tracking H-Line Size", rng: "rngHLineSize", num: "numHLineSize" },
+    { key: "indicatorSize", effect: "Indicator Size", rng: "rngIndSize", num: "numIndSize" },
+    { key: "indicatorRadius", effect: "Indicator Radius", rng: "rngIndRadius", num: "numIndRadius" },
+    { key: "indicatorBgOpacity", effect: "Indicator BG Opacity", rng: "rngIndOpacity", num: "numIndOpacity" }
   ];
 
   var COLOR_MAP = [
@@ -144,7 +153,9 @@
     { key: "barColor", effect: "Bar color", input: "ctrlBarColor", swatch: "swatchBarColor", hex: "hexBarColor" },
     { key: "dotColor", effect: "Dot color", input: "ctrlDotColor", swatch: "swatchDotColor", hex: "hexDotColor" },
     { key: "bgColor", effect: "Background color", input: "ctrlBgColor", swatch: "swatchBgColor", hex: "hexBgColor" },
-    { key: "trackingHLineColor", effect: "Tracking H-Line Color", input: "ctrlHLineColor", swatch: "swatchHLineColor", hex: "hexHLineColor" }
+    { key: "trackingHLineColor", effect: "Tracking H-Line Color", input: "ctrlHLineColor", swatch: "swatchHLineColor", hex: "hexHLineColor" },
+    { key: "indicatorTextColor", effect: "Indicator Text Color", input: "ctrlIndTextColor", swatch: "swatchIndTextColor", hex: "hexIndTextColor" },
+    { key: "indicatorBgColor", effect: "Indicator BG Color", input: "ctrlIndBgColor", swatch: "swatchIndBgColor", hex: "hexIndBgColor" }
   ];
 
   // ── Host Bridge Helper ──
@@ -660,6 +671,41 @@
       lastCommittedValues["Tracking H-Line Dash"] = els.chkHLineDash.checked;
     }
     updateHLineStyleEnabled(hLineEnabled);
+
+    // Sync Value Indikator style card
+    updateIndicatorStyleUI(controls);
+  }
+
+  function updateIndicatorStyleUI(controls) {
+    var hasInd = !!(state.isPluginComp && controls && controls.hasIndicator);
+    if (els.chkIndVisible) {
+      els.chkIndVisible.disabled = !hasInd;
+      els.chkIndVisible.checked = hasInd && !!controls.indicatorVisible;
+    }
+    if (els.indStyleBody) {
+      els.indStyleBody.classList.toggle("is-disabled", !hasInd);
+    }
+    if (els.indEmptyHint) {
+      els.indEmptyHint.classList.toggle("hidden", hasInd);
+    }
+
+    var alignVal = controls && controls.indicatorAlign !== undefined ? Number(controls.indicatorAlign) : 1;
+    Array.prototype.forEach.call(els.indAlignButtons, function (btn) {
+      var a = parseInt(btn.getAttribute("data-align"), 10);
+      btn.disabled = !hasInd;
+      btn.classList.toggle("active", a === alignVal);
+    });
+
+    if (els.chkIndFixedBg) {
+      els.chkIndFixedBg.disabled = !hasInd;
+      els.chkIndFixedBg.checked = controls ? controls.indicatorFixedBG !== false : true;
+      lastCommittedValues["Indicator Fixed BG"] = els.chkIndFixedBg.checked;
+    }
+
+    ["ctrlIndTextColor", "ctrlIndBgColor", "numIndSize", "rngIndSize", "numIndRadius", "rngIndRadius", "numIndOpacity", "rngIndOpacity"].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.disabled = !hasInd;
+    });
   }
 
   function updateHLineStyleEnabled(enabled) {
@@ -1335,6 +1381,7 @@
       return;
     }
 
+    applyAppStateSnapshot(res);
     setStatus(res.message, "success");
   }
 
@@ -1626,6 +1673,45 @@
           applyAppStateSnapshot(res);
           setStatus(res.message, "success");
         });
+      });
+    }
+
+    // Value Indikator visibility, alignment, and Fixed BG toggle
+    if (els.chkIndVisible) {
+      els.chkIndVisible.addEventListener("change", function () {
+        if (!state.isPluginComp) return;
+        var enabled = !!els.chkIndVisible.checked;
+        callHost("toggleIndicatorVisibility", { enabled: enabled }).then(function (res) {
+          if (!res.ok) {
+            els.chkIndVisible.checked = !enabled;
+            setStatus(res.message || "Gagal mengubah visibilitas Value Indikator.", "error");
+            return;
+          }
+          applyAppStateSnapshot(res);
+          setStatus(res.message, "idle");
+        });
+      });
+    }
+
+    Array.prototype.forEach.call(els.indAlignButtons, function (btn) {
+      btn.addEventListener("click", function () {
+        if (btn.disabled || !state.isPluginComp) return;
+        var align = parseInt(btn.getAttribute("data-align"), 10);
+        callHost("setIndicatorAlign", { align: align }).then(function (res) {
+          if (!res.ok) {
+            setStatus(res.message || "Gagal mengubah alignment.", "error");
+            return;
+          }
+          applyAppStateSnapshot(res);
+          setStatus(res.message, "idle");
+        });
+      });
+    });
+
+    if (els.chkIndFixedBg) {
+      els.chkIndFixedBg.addEventListener("change", function () {
+        if (!state.isPluginComp) return;
+        commitControlValue("Indicator Fixed BG", "checkbox", !!els.chkIndFixedBg.checked);
       });
     }
 
