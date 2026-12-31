@@ -543,6 +543,41 @@ $.global.CSVTableVisualizer = (function () {
     return null;
   }
 
+  function readChartVisibility(comp) {
+    if (!comp) {
+      return {
+        hasLine: false, lineVisible: false,
+        hasBar: false, barVisible: false,
+        hasDot: false, dotVisible: false
+      };
+    }
+
+    var hasLine = false, lineVisible = false;
+    var hasBar = false, barVisible = false;
+    var hasDot = false, dotVisible = false;
+
+    for (var i = 1; i <= comp.numLayers; i++) {
+      var lyr = comp.layer(i);
+      var n = lyr.name;
+      if (n === "Line_Chart") {
+        hasLine = true;
+        if (lyr.enabled) lineVisible = true;
+      } else if (n.indexOf("Bar_") === 0) {
+        hasBar = true;
+        if (lyr.enabled) barVisible = true;
+      } else if (n === "Dot_Cursor" || n.indexOf("Trail_") === 0) {
+        hasDot = true;
+        if (lyr.enabled) dotVisible = true;
+      }
+    }
+
+    return {
+      hasLine: hasLine, lineVisible: lineVisible,
+      hasBar: hasBar, barVisible: barVisible,
+      hasDot: hasDot, dotVisible: dotVisible
+    };
+  }
+
   function buildStateSnapshot(extra) {
     var target = resolveTargetComp();
     var comp = target.comp;
@@ -557,6 +592,7 @@ $.global.CSVTableVisualizer = (function () {
       trackingActive: comp ? layerExists(comp, "Chart_Mover") : false,
       hasLineChart: comp ? layerExists(comp, "Line_Chart") : false,
       controls: comp ? readControlValues(comp) : null,
+      visibility: comp ? readChartVisibility(comp) : null,
       selectedTextFont: detectSelectedTextFont(),
       comps: getVisualizerComps()
     };
@@ -1964,6 +2000,72 @@ $.global.CSVTableVisualizer = (function () {
       }
     },
 
+    toggleModeVisibility: function (encodedPayload) {
+      var undoStarted = false;
+      try {
+        var params = decodePayload(encodedPayload);
+        var target = resolveTargetComp();
+        var comp = target.comp;
+        if (!comp) {
+          return stringifyJSON({
+            ok: false,
+            message: target.multiSelected
+              ? "Terpilih lebih dari 1 layer comp plugin. Pilih 1 layer saja."
+              : "Tidak ada komposisi plugin yang terhubung."
+          });
+        }
+
+        var mode = trimStr(params.mode);
+        if (mode !== "line" && mode !== "bar" && mode !== "dot") {
+          return stringifyJSON({ ok: false, message: "Mode visualisasi tidak dikenal." });
+        }
+
+        var currentVis = readChartVisibility(comp);
+        var hasMode = mode === "line" ? currentVis.hasLine : (mode === "bar" ? currentVis.hasBar : currentVis.hasDot);
+        if (!hasMode) {
+          return stringifyJSON({
+            ok: false,
+            message: "Mode '" + mode + "' belum digenerate pada komposisi '" + comp.name + "'."
+          });
+        }
+
+        var nextEnabled =
+          params.enabled !== undefined
+            ? !!params.enabled
+            : !(mode === "line" ? currentVis.lineVisible : (mode === "bar" ? currentVis.barVisible : currentVis.dotVisible));
+
+        var modeLabel = mode === "line" ? "Line Draw" : (mode === "bar" ? "Bar Chart" : "Dot Moving");
+        app.beginUndoGroup("CSVTableVisualizer: Toggle " + modeLabel);
+        undoStarted = true;
+
+        for (var i = 1; i <= comp.numLayers; i++) {
+          var lyr = comp.layer(i);
+          var n = lyr.name;
+          if (mode === "line" && n === "Line_Chart") {
+            lyr.enabled = nextEnabled;
+          } else if (mode === "bar" && n.indexOf("Bar_") === 0) {
+            lyr.enabled = nextEnabled;
+          } else if (mode === "dot" && (n === "Dot_Cursor" || n.indexOf("Trail_") === 0)) {
+            lyr.enabled = nextEnabled;
+          }
+        }
+
+        app.endUndoGroup();
+        undoStarted = false;
+
+        return stringifyJSON(
+          buildStateSnapshot({
+            message: modeLabel + (nextEnabled ? " ditampilkan." : " disembunyikan.")
+          })
+        );
+      } catch (e) {
+        if (undoStarted) {
+          try { app.endUndoGroup(); } catch (err2) {}
+        }
+        return stringifyJSON({ ok: false, message: "Gagal mengubah visibilitas: " + e.message });
+      }
+    },
+
     applyFont: function (encodedPayload) {
       var undoStarted = false;
       try {
@@ -2329,6 +2431,8 @@ $.global.CSVTableVisualizer = (function () {
           trackingActive: layerExists(comp, "Chart_Mover"),
           hasLineChart: layerExists(comp, "Line_Chart"),
           controls: readControlValues(comp),
+          visibility: readChartVisibility(comp),
+          selectedTextFont: detectSelectedTextFont(),
           comps: getVisualizerComps()
         });
       } catch (e) {
@@ -2476,6 +2580,8 @@ $.global.CSVTableVisualizer = (function () {
           trackingActive: layerExists(comp, "Chart_Mover"),
           hasLineChart: layerExists(comp, "Line_Chart"),
           controls: readControlValues(comp),
+          visibility: readChartVisibility(comp),
+          selectedTextFont: detectSelectedTextFont(),
           comps: getVisualizerComps(),
           message: "Membuka komposisi '" + comp.name + "'."
         });

@@ -96,6 +96,7 @@
     ctrlTargetKicker: document.getElementById("ctrlTargetKicker"),
     ctrlCompName: document.getElementById("ctrlCompName"),
     ctrlCompDims: document.getElementById("ctrlCompDims"),
+    visButtons: document.querySelectorAll("#visModeGrid .vis-btn"),
 
     trackingHudCard: document.getElementById("trackingHudCard"),
     trackingControlBody: document.getElementById("trackingControlBody"),
@@ -1018,6 +1019,36 @@
     });
   }
 
+  function updateVisibilityUI(vis) {
+    if (!els.visButtons) return;
+    var v = vis || {
+      hasLine: false, lineVisible: false,
+      hasBar: false, barVisible: false,
+      hasDot: false, dotVisible: false
+    };
+
+    var map = {
+      line: { has: !!v.hasLine, on: !!v.lineVisible, label: "Line Draw" },
+      bar: { has: !!v.hasBar, on: !!v.barVisible, label: "Bar Chart" },
+      dot: { has: !!v.hasDot, on: !!v.dotVisible, label: "Dot Moving" }
+    };
+
+    Array.prototype.forEach.call(els.visButtons, function (btn) {
+      var mode = btn.getAttribute("data-vis-mode");
+      var info = map[mode];
+      if (!info) return;
+      var enabled = state.isPluginComp && info.has;
+      btn.disabled = !enabled;
+      btn.classList.toggle("active", enabled && info.on);
+      btn.setAttribute("aria-pressed", enabled && info.on ? "true" : "false");
+      if (!info.has) {
+        btn.title = info.label + " belum digenerate di comp ini";
+      } else {
+        btn.title = info.on ? "Sembunyikan " + info.label : "Tampilkan " + info.label;
+      }
+    });
+  }
+
   function updateFontCardUI() {
     if (!els.fontPreviewBox) return;
     var f = state.sampledFont;
@@ -1077,6 +1108,7 @@
 
     updateTrackingUI(res.trackingActive);
     applyControlValuesToUI(res.controls);
+    updateVisibilityUI(res.visibility);
     updateFontCardUI();
     renderCompsList(res.comps);
   }
@@ -1250,11 +1282,15 @@
 
     applyAppStateSnapshot({
       activeCompName: res.compName,
+      targetSource: res.targetSource,
+      multiSelected: res.multiSelected,
       activeCompWidth: res.activeCompWidth,
       activeCompHeight: res.activeCompHeight,
       isPluginComp: res.isPluginComp,
       trackingActive: res.trackingActive,
       controls: res.controls,
+      visibility: res.visibility,
+      selectedTextFont: res.selectedTextFont,
       comps: res.comps
     });
     setStatus(res.message, "success");
@@ -1547,6 +1583,22 @@
         });
       });
     }
+
+    // Mode Visibility toggles (Line Draw, Bar Chart, Dot Moving)
+    Array.prototype.forEach.call(els.visButtons, function (btn) {
+      btn.addEventListener("click", function () {
+        if (btn.disabled || !state.isPluginComp) return;
+        var mode = btn.getAttribute("data-vis-mode");
+        callHost("toggleModeVisibility", { mode: mode }).then(function (res) {
+          if (!res.ok) {
+            setStatus(res.message || "Gagal mengubah visibilitas mode.", "error");
+            return;
+          }
+          applyAppStateSnapshot(res);
+          setStatus(res.message, "idle");
+        });
+      });
+    });
 
     // Font target chips & Apply Font button
     Array.prototype.forEach.call(els.fontTargetChips, function (chip) {
