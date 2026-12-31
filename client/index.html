@@ -96,18 +96,17 @@
                 </defs>
                 <path id="sparkArea" fill="url(#sparkGrad)" d="" />
                 <path id="sparkLine" fill="none" stroke="var(--accent)" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" d="" />
+                <g id="sparkMultiGroup"></g>
               </svg>
             </div>
 
-            <!-- Multi-column selector -->
-            <div class="csv-col-row hidden" id="csvColRow">
-              <span class="csv-col-label">Kolom Nilai</span>
-              <div class="select-wrap compact">
-                <select id="csvColSelect" aria-label="Pilih kolom nilai CSV"></select>
-                <svg class="select-arrow" width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <polyline points="6 9 12 15 18 9" />
-                </svg>
+            <!-- Multi-column / Multi-Series chip selector -->
+            <div class="csv-series-row hidden" id="csvColRow">
+              <div class="csv-series-head">
+                <span class="csv-col-label">Kolom Nilai (Pilih 1–6)</span>
+                <span class="csv-series-count" id="csvSeriesCount">1 series</span>
               </div>
+              <div class="csv-series-chips" id="csvSeriesChips" role="group" aria-label="Pilih kolom nilai CSV (bisa lebih dari 1 untuk multi-series)"></div>
             </div>
 
             <!-- Flexible Row Limit selector (auto-shown when CSV has > 24 valid rows) -->
@@ -459,6 +458,61 @@
                 <span class="color-meta">
                   <span class="color-name">Background</span>
                   <span class="color-hex" id="hexBgColor">#14141F</span>
+                </span>
+              </label>
+            </div>
+          </section>
+
+          <!-- 1a. Multi-Series Colors (auto-shown when active comp has 2+ series) -->
+          <section class="card hidden" id="multiSeriesColorCard">
+            <div class="section-head">
+              <span class="section-label">Warna Multi-Series</span>
+              <span class="badge subtle" id="multiSeriesBadge">2 series</span>
+            </div>
+
+            <div class="color-grid">
+              <label class="color-tile compact hidden" id="tileSeries2Color">
+                <input type="color" id="ctrlSeries2Color" data-effect="Series 2 Color" value="#ff8a4c" />
+                <span class="color-swatch" id="swatchSeries2Color"></span>
+                <span class="color-meta">
+                  <span class="color-name" id="nameSeries2Color">Series 2</span>
+                  <span class="color-hex" id="hexSeries2Color">#FF8A4C</span>
+                </span>
+              </label>
+
+              <label class="color-tile compact hidden" id="tileSeries3Color">
+                <input type="color" id="ctrlSeries3Color" data-effect="Series 3 Color" value="#a78bfa" />
+                <span class="color-swatch" id="swatchSeries3Color"></span>
+                <span class="color-meta">
+                  <span class="color-name" id="nameSeries3Color">Series 3</span>
+                  <span class="color-hex" id="hexSeries3Color">#A78BFA</span>
+                </span>
+              </label>
+
+              <label class="color-tile compact hidden" id="tileSeries4Color">
+                <input type="color" id="ctrlSeries4Color" data-effect="Series 4 Color" value="#34d399" />
+                <span class="color-swatch" id="swatchSeries4Color"></span>
+                <span class="color-meta">
+                  <span class="color-name" id="nameSeries4Color">Series 4</span>
+                  <span class="color-hex" id="hexSeries4Color">#34D399</span>
+                </span>
+              </label>
+
+              <label class="color-tile compact hidden" id="tileSeries5Color">
+                <input type="color" id="ctrlSeries5Color" data-effect="Series 5 Color" value="#f472b6" />
+                <span class="color-swatch" id="swatchSeries5Color"></span>
+                <span class="color-meta">
+                  <span class="color-name" id="nameSeries5Color">Series 5</span>
+                  <span class="color-hex" id="hexSeries5Color">#F472B6</span>
+                </span>
+              </label>
+
+              <label class="color-tile compact hidden" id="tileSeries6Color">
+                <input type="color" id="ctrlSeries6Color" data-effect="Series 6 Color" value="#fbbf24" />
+                <span class="color-swatch" id="swatchSeries6Color"></span>
+                <span class="color-meta">
+                  <span class="color-name" id="nameSeries6Color">Series 6</span>
+                  <span class="color-hex" id="hexSeries6Color">#FBBF24</span>
                 </span>
               </label>
             </div>

@@ -3,6 +3,9 @@
 
   var csInterface = new CSInterface();
 
+  var SERIES_PALETTE_HEX = ["#40c4ff", "#ff8a4c", "#a78bfa", "#34d399", "#f472b6", "#fbbf24"];
+  var MAX_MULTI_SERIES = 6;
+
   // ── Application State ──
   var state = {
     activeTab: "generator",
@@ -11,9 +14,11 @@
     csvFileName: "",
     csvHeaders: [],
     valueColIndex: 1,
+    valueColIndices: [1],
     maxRows: 0,
     maxXLabels: 12,
     csvData: [],
+    csvSeries: [],
     csvLastValue: null,
     mode: "line",
     decimals: 2,
@@ -22,6 +27,7 @@
     multiSelected: false,
     activeCompWidth: 1920,
     activeCompHeight: 1080,
+    activeSeriesCount: 1,
     isPluginComp: false,
     hasIndicator: false,
     trackingActive: false,
@@ -65,8 +71,12 @@
     btnChangeCsv: document.getElementById("btnChangeCsv"),
     sparkArea: document.getElementById("sparkArea"),
     sparkLine: document.getElementById("sparkLine"),
+    sparkMultiGroup: document.getElementById("sparkMultiGroup"),
     csvColRow: document.getElementById("csvColRow"),
-    csvColSelect: document.getElementById("csvColSelect"),
+    csvSeriesChips: document.getElementById("csvSeriesChips"),
+    csvSeriesCount: document.getElementById("csvSeriesCount"),
+    multiSeriesColorCard: document.getElementById("multiSeriesColorCard"),
+    multiSeriesBadge: document.getElementById("multiSeriesBadge"),
     csvLimitRow: document.getElementById("csvLimitRow"),
     csvMaxRows: document.getElementById("csvMaxRows"),
     csvXSkipRow: document.getElementById("csvXSkipRow"),
@@ -239,7 +249,9 @@
         var chartPadX = Math.min(40, Math.max(16, Math.round(gridW * 0.04)));
         var chartW = Math.max(20, gridW - chartPadX * 2);
         var slotW = chartW / (nRows - 1);
-        return Math.round(Math.max(2, slotW * 0.4) * 10) / 10;
+        var nSer = Math.max(1, state.activeSeriesCount || 1);
+        var barWDef = nSer > 1 ? Math.max(2, (slotW * 0.72) / nSer) : Math.max(2, slotW * 0.4);
+        return Math.round(barWDef * 10) / 10;
       }
     }
     return item.defaultVal !== undefined ? item.defaultVal : 0;
@@ -250,6 +262,11 @@
     { key: "barColor", effect: "Bar color", input: "ctrlBarColor", swatch: "swatchBarColor", hex: "hexBarColor" },
     { key: "dotColor", effect: "Dot color", input: "ctrlDotColor", swatch: "swatchDotColor", hex: "hexDotColor" },
     { key: "bgColor", effect: "Background color", input: "ctrlBgColor", swatch: "swatchBgColor", hex: "hexBgColor" },
+    { key: "series2Color", effect: "Series 2 Color", input: "ctrlSeries2Color", swatch: "swatchSeries2Color", hex: "hexSeries2Color" },
+    { key: "series3Color", effect: "Series 3 Color", input: "ctrlSeries3Color", swatch: "swatchSeries3Color", hex: "hexSeries3Color" },
+    { key: "series4Color", effect: "Series 4 Color", input: "ctrlSeries4Color", swatch: "swatchSeries4Color", hex: "hexSeries4Color" },
+    { key: "series5Color", effect: "Series 5 Color", input: "ctrlSeries5Color", swatch: "swatchSeries5Color", hex: "hexSeries5Color" },
+    { key: "series6Color", effect: "Series 6 Color", input: "ctrlSeries6Color", swatch: "swatchSeries6Color", hex: "hexSeries6Color" },
     { key: "trackingHLineColor", effect: "Tracking H-Line Color", input: "ctrlHLineColor", swatch: "swatchHLineColor", hex: "hexHLineColor" },
     { key: "highColor", effect: "High Color", input: "ctrlHighColor", swatch: "swatchHighColor", hex: "hexHighColor" },
     { key: "lowColor", effect: "Low Color", input: "ctrlLowColor", swatch: "swatchLowColor", hex: "hexLowColor" },
@@ -818,6 +835,21 @@
 
     // Sync Fill Gradasi Line card
     updateLineFillUI(controls);
+
+    // Sync dynamic Multi-Series Colors card
+    var sCount = Math.max(1, parseInt(controls.seriesCount, 10) || 1);
+    state.activeSeriesCount = sCount;
+    var sNames = controls.seriesNames || [];
+    if (els.multiSeriesColorCard) {
+      els.multiSeriesColorCard.classList.toggle("hidden", sCount < 2);
+      if (els.multiSeriesBadge) els.multiSeriesBadge.textContent = sCount + " series";
+      for (var sc = 2; sc <= MAX_MULTI_SERIES; sc++) {
+        var tileEl = document.getElementById("tileSeries" + sc + "Color");
+        var nameEl = document.getElementById("nameSeries" + sc + "Color");
+        if (tileEl) tileEl.classList.toggle("hidden", sc > sCount);
+        if (nameEl) nameEl.textContent = sNames[sc - 1] || ("Series " + sc);
+      }
+    }
   }
 
   function updateLineFillUI(controls) {
@@ -940,8 +972,13 @@
   }
 
   // ── Sparkline & CSV Helpers ──
-  function renderSparkline(data) {
-    if (!data || data.length < 2) {
+  function renderSparkline(data, seriesList) {
+    if (els.sparkMultiGroup) els.sparkMultiGroup.innerHTML = "";
+    var list = (seriesList && seriesList.length > 0)
+      ? seriesList
+      : (data && data.length >= 2 ? [{ data: data }] : []);
+
+    if (list.length === 0 || !list[0].data || list[0].data.length < 2) {
       els.sparkLine.setAttribute("d", "");
       els.sparkArea.setAttribute("d", "");
       return;
@@ -951,45 +988,102 @@
     var H = 44;
     var padX = 4;
     var padY = 6;
-    var vals = data.map(function (d) { return d.nilai; });
-    var minV = Math.min.apply(null, vals);
-    var maxV = Math.max.apply(null, vals);
+    var allVals = [];
+    for (var s = 0; s < list.length; s++) {
+      var arr = list[s].data || [];
+      for (var i = 0; i < arr.length; i++) allVals.push(arr[i].nilai);
+    }
+    var minV = Math.min.apply(null, allVals);
+    var maxV = Math.max.apply(null, allVals);
     var range = maxV - minV || 1;
 
-    var points = data.map(function (d, i) {
-      var x = padX + (i / (data.length - 1)) * (W - padX * 2);
-      var y = (H - padY) - ((d.nilai - minV) / range) * (H - padY * 2);
-      return [Number(x.toFixed(1)), Number(y.toFixed(1))];
-    });
+    function buildPathFor(arr) {
+      var pts = arr.map(function (d, idx) {
+        var x = padX + (idx / Math.max(1, arr.length - 1)) * (W - padX * 2);
+        var y = (H - padY) - ((d.nilai - minV) / range) * (H - padY * 2);
+        return [Number(x.toFixed(1)), Number(y.toFixed(1))];
+      });
+      var dStr = pts.map(function (p, idx) { return (idx === 0 ? "M" : "L") + p[0] + " " + p[1]; }).join(" ");
+      return { pts: pts, d: dStr };
+    }
 
-    var linePath = points
-      .map(function (p, i) { return (i === 0 ? "M" : "L") + p[0] + " " + p[1]; })
-      .join(" ");
-
+    var p0 = buildPathFor(list[0].data);
     var areaPath =
-      linePath +
-      " L" + points[points.length - 1][0] + " " + H +
-      " L" + points[0][0] + " " + H + " Z";
+      p0.d +
+      " L" + p0.pts[p0.pts.length - 1][0] + " " + H +
+      " L" + p0.pts[0][0] + " " + H + " Z";
 
-    els.sparkLine.setAttribute("d", linePath);
+    els.sparkLine.setAttribute("d", p0.d);
     els.sparkArea.setAttribute("d", areaPath);
+
+    if (els.sparkMultiGroup && list.length > 1) {
+      var svgNS = "http://www.w3.org/2000/svg";
+      for (var m = 1; m < list.length; m++) {
+        if (!list[m].data || list[m].data.length < 2) continue;
+        var pm = buildPathFor(list[m].data);
+        var pathEl = document.createElementNS(svgNS, "path");
+        pathEl.setAttribute("d", pm.d);
+        pathEl.setAttribute("fill", "none");
+        pathEl.setAttribute("stroke", SERIES_PALETTE_HEX[m] || "#ff8a4c");
+        pathEl.setAttribute("stroke-width", "1.5");
+        pathEl.setAttribute("stroke-linecap", "round");
+        pathEl.setAttribute("stroke-linejoin", "round");
+        els.sparkMultiGroup.appendChild(pathEl);
+      }
+    }
   }
 
-  function renderColumnSelector(headers, selectedIdx) {
+  function renderColumnSelector(headers, selectedIndices) {
+    if (!els.csvColRow || !els.csvSeriesChips) return;
     if (!headers || headers.length <= 2) {
       els.csvColRow.classList.add("hidden");
-      els.csvColSelect.innerHTML = "";
+      els.csvSeriesChips.innerHTML = "";
       return;
     }
 
-    els.csvColSelect.innerHTML = "";
+    var activeList = (selectedIndices && selectedIndices.length > 0) ? selectedIndices : [1];
+    els.csvSeriesChips.innerHTML = "";
+
     for (var i = 1; i < headers.length; i++) {
-      var opt = document.createElement("option");
-      opt.value = String(i);
-      opt.textContent = headers[i];
-      els.csvColSelect.appendChild(opt);
+      (function (colIdx) {
+        var slotIdx = activeList.indexOf(colIdx);
+        var isActive = slotIdx !== -1;
+        var chip = document.createElement("button");
+        chip.type = "button";
+        chip.className = "series-chip" + (isActive ? " active" : "");
+        chip.title = isActive
+          ? ("Series " + (slotIdx + 1) + ": " + headers[colIdx] + " (klik untuk nonaktifkan)")
+          : ("Tambahkan '" + headers[colIdx] + "' sebagai series perbandingan");
+
+        var colorHex = isActive ? (SERIES_PALETTE_HEX[slotIdx] || "#40c4ff") : "";
+        if (isActive) {
+          chip.style.borderColor = colorHex;
+          chip.style.backgroundColor = colorHex + "1a";
+        }
+
+        var dot = document.createElement("span");
+        dot.className = "series-chip-dot";
+        if (isActive) dot.style.backgroundColor = colorHex;
+
+        var lbl = document.createElement("span");
+        lbl.className = "series-chip-name";
+        lbl.textContent = headers[colIdx];
+
+        chip.appendChild(dot);
+        chip.appendChild(lbl);
+
+        chip.addEventListener("click", function () {
+          handleSeriesChipToggle(colIdx);
+        });
+
+        els.csvSeriesChips.appendChild(chip);
+      })(i);
     }
-    els.csvColSelect.value = String(selectedIdx || 1);
+
+    if (els.csvSeriesCount) {
+      els.csvSeriesCount.textContent =
+        activeList.length > 1 ? (activeList.length + " series") : "1 series";
+    }
     els.csvColRow.classList.remove("hidden");
   }
 
@@ -1075,7 +1169,12 @@
     }
     state.csvHeaders = summary.headers || [];
     state.valueColIndex = summary.valueColIndex || 1;
+    state.valueColIndices =
+      summary.valueColIndices && summary.valueColIndices.length > 0
+        ? summary.valueColIndices.slice()
+        : [state.valueColIndex];
     state.csvData = summary.data || [];
+    state.csvSeries = summary.series || [];
     state.csvLastValue =
       summary.lastValue !== undefined && summary.lastValue !== null
         ? summary.lastValue
@@ -1090,7 +1189,7 @@
     els.csvFileName.textContent = state.csvFileName;
     els.csvFileName.title = state.csvPath || state.csvFileName;
 
-    renderColumnSelector(state.csvHeaders, state.valueColIndex);
+    renderColumnSelector(state.csvHeaders, state.valueColIndices);
 
     // Show flexible row limit selector when totalRows > 24, and Auto-Skip X dropdown when active
     if (els.csvLimitRow) {
@@ -1134,17 +1233,18 @@
         els.maxY.dataset.lastValid = maxStr;
       }
 
-      renderSparkline(state.csvData);
+      renderSparkline(state.csvData, state.csvSeries);
       updateIndicatorPreview();
       updateIndicatorActionButton();
+      var seriesNote = state.valueColIndices.length > 1 ? (" · " + state.valueColIndices.length + " series") : "";
       setStatus(
-        "CSV dimuat: " + state.csvFileName + " (" + rowCount + " baris · Min " + formatNumberID(summary.min, 0) + " – Max " + formatNumberID(summary.max, 0) + ").",
+        "CSV dimuat: " + state.csvFileName + " (" + rowCount + " baris" + seriesNote + " · Min " + formatNumberID(summary.min, 0) + " – Max " + formatNumberID(summary.max, 0) + ").",
         "success"
       );
     } else {
       els.csvBadge.textContent = "0 baris";
       els.csvFileMeta.textContent = "Tidak ada data numerik valid di kolom ini";
-      renderSparkline([]);
+      renderSparkline([], []);
       setStatus("Kolom CSV terpilih tidak memiliki data numerik valid.", "error");
     }
   }
@@ -1188,7 +1288,31 @@
     return arr.length;
   }
 
-  function parseCSVClient(text, requestedColIdx, requestedMaxRows, requestedMaxXLabels) {
+  function parseNumericClient(rawValStr) {
+    var rawNilai = String(rawValStr || "").trim().replace(/[^0-9.,\-+]/g, "");
+    var lastDot = rawNilai.lastIndexOf(".");
+    var lastComma = rawNilai.lastIndexOf(",");
+
+    if (lastComma !== -1 && lastDot !== -1) {
+      if (lastComma > lastDot) rawNilai = rawNilai.replace(/\./g, "").replace(/,/g, ".");
+      else rawNilai = rawNilai.replace(/,/g, "");
+    } else if (lastComma !== -1) {
+      if (rawNilai.indexOf(",") !== lastComma) rawNilai = rawNilai.replace(/,/g, "");
+      else rawNilai = rawNilai.replace(/,/g, ".");
+    } else if (lastDot !== -1) {
+      if (rawNilai.indexOf(".") !== lastDot) {
+        rawNilai = rawNilai.replace(/\./g, "");
+      } else {
+        var parts = rawNilai.split(".");
+        if (parts[parts.length - 1].length === 3 && parts[0].replace(/[^0-9]/g, "") !== "0") {
+          rawNilai = rawNilai.replace(/\./g, "");
+        }
+      }
+    }
+    return parseFloat(rawNilai);
+  }
+
+  function parseCSVClient(text, requestedColIndices, requestedMaxRows, requestedMaxXLabels) {
     var clean = String(text || "").replace(/^\uFEFF/, "");
     var lines = clean.split(/\r?\n/);
 
@@ -1201,8 +1325,9 @@
     }
     if (headerIdx === -1) {
       return {
-        data: [], headers: [], valueColIndex: 1,
-        totalRows: 0, truncated: false, autoSkipActive: false, xLabelCount: 0
+        data: [], series: [], headers: [], valueColIndex: 1, valueColIndices: [1],
+        totalRows: 0, truncated: false, autoSkipActive: false, xLabelCount: 0,
+        globalMin: null, globalMax: null
       };
     }
 
@@ -1213,15 +1338,27 @@
     });
 
     var headerCount = headers.length;
-    var valCol = parseInt(requestedColIdx, 10);
-    if (isNaN(valCol) || valCol < 1 || valCol >= headerCount) valCol = 1;
+    var rawCols = Array.isArray(requestedColIndices) ? requestedColIndices : [requestedColIndices || 1];
+    var colIndices = [];
+    rawCols.forEach(function (c) {
+      var n = parseInt(c, 10);
+      if (!isNaN(n) && n >= 1 && n < headerCount && colIndices.indexOf(n) === -1 && colIndices.length < MAX_MULTI_SERIES) {
+        colIndices.push(n);
+      }
+    });
+    if (colIndices.length === 0) colIndices = [1];
 
     var maxLimit = parseInt(requestedMaxRows, 10);
     if (isNaN(maxLimit) || maxLimit <= 0) maxLimit = 1000;
     else maxLimit = Math.max(2, Math.min(1000, maxLimit));
 
-    var data = [];
+    var seriesList = colIndices.map(function (ci, idx) {
+      return { colIndex: ci, name: headers[ci] || ("Series " + (idx + 1)), data: [] };
+    });
+
     var totalValid = 0;
+    var globalMin = null;
+    var globalMax = null;
 
     for (var i = headerIdx + 1; i < lines.length; i++) {
       var line = lines[i].trim();
@@ -1231,47 +1368,48 @@
       if (cols.length < 2) continue;
 
       var tanggal = cols[0].trim();
-      var rawValStr =
-        headerCount <= 2 && cols.length > 2
-          ? cols.slice(1).join(delimiter)
-          : (valCol < cols.length ? cols[valCol] : cols[1]);
+      var rowVals = [];
+      var allValid = true;
+      for (var s = 0; s < colIndices.length; s++) {
+        var ci = colIndices[s];
+        var rawValStr =
+          headerCount <= 2 && cols.length > 2 && colIndices.length === 1
+            ? cols.slice(1).join(delimiter)
+            : (ci < cols.length ? cols[ci] : "");
+        var v = parseNumericClient(rawValStr);
+        if (isNaN(v)) {
+          allValid = false;
+          break;
+        }
+        rowVals.push(v);
+      }
 
-      var rawNilai = rawValStr.trim().replace(/[^0-9.,\-+]/g, "");
-      var lastDot = rawNilai.lastIndexOf(".");
-      var lastComma = rawNilai.lastIndexOf(",");
-
-      if (lastComma !== -1 && lastDot !== -1) {
-        if (lastComma > lastDot) rawNilai = rawNilai.replace(/\./g, "").replace(/,/g, ".");
-        else rawNilai = rawNilai.replace(/,/g, "");
-      } else if (lastComma !== -1) {
-        if (rawNilai.indexOf(",") !== lastComma) rawNilai = rawNilai.replace(/,/g, "");
-        else rawNilai = rawNilai.replace(/,/g, ".");
-      } else if (lastDot !== -1) {
-        if (rawNilai.indexOf(".") !== lastDot) {
-          rawNilai = rawNilai.replace(/\./g, "");
-        } else {
-          var parts = rawNilai.split(".");
-          if (parts[parts.length - 1].length === 3 && parts[0].replace(/[^0-9]/g, "") !== "0") {
-            rawNilai = rawNilai.replace(/\./g, "");
+      if (allValid) {
+        totalValid++;
+        if (seriesList[0].data.length < maxLimit) {
+          for (var sj = 0; sj < seriesList.length; sj++) {
+            var val = rowVals[sj];
+            seriesList[sj].data.push({ tanggal: tanggal, nilai: val });
+            if (globalMin === null || val < globalMin) globalMin = val;
+            if (globalMax === null || val > globalMax) globalMax = val;
           }
         }
       }
-
-      var nilai = parseFloat(rawNilai);
-      if (!isNaN(nilai)) {
-        totalValid++;
-        if (data.length < maxLimit) data.push({ tanggal: tanggal, nilai: nilai });
-      }
     }
 
+    var primaryData = seriesList[0].data;
     return {
-      data: data,
+      data: primaryData,
+      series: seriesList,
       headers: headers,
-      valueColIndex: valCol,
+      valueColIndex: colIndices[0],
+      valueColIndices: colIndices,
       totalRows: totalValid,
-      truncated: totalValid > data.length,
-      autoSkipActive: data.length > 24,
-      xLabelCount: computeClientXLabelCount(data.length, requestedMaxXLabels)
+      truncated: totalValid > primaryData.length,
+      autoSkipActive: primaryData.length > 24,
+      xLabelCount: computeClientXLabelCount(primaryData.length, requestedMaxXLabels),
+      globalMin: globalMin,
+      globalMax: globalMax
     };
   }
 
@@ -1854,6 +1992,7 @@
       var res = await callHost("inspectCSV", {
         path: state.csvPath,
         valueColIndex: state.valueColIndex,
+        valueColIndices: state.valueColIndices,
         maxRows: state.maxRows,
         maxXLabels: state.maxXLabels
       });
@@ -1866,11 +2005,10 @@
     if (state.csvContent) {
       var parsed = parseCSVClient(
         state.csvContent,
-        state.valueColIndex,
+        state.valueColIndices,
         state.maxRows,
         state.maxXLabels
       );
-      var vals = parsed.data.map(function (d) { return d.nilai; });
       applyLoadedCSV(
         {
           path: state.csvPath,
@@ -1878,23 +2016,41 @@
           fileName: state.csvFileName,
           headers: parsed.headers,
           valueColIndex: parsed.valueColIndex,
+          valueColIndices: parsed.valueColIndices,
           rowCount: parsed.data.length,
           totalRows: parsed.totalRows,
           truncated: parsed.truncated,
           autoSkipActive: parsed.autoSkipActive,
           xLabelCount: parsed.xLabelCount,
-          min: vals.length ? Math.min.apply(null, vals) : 0,
-          max: vals.length ? Math.max.apply(null, vals) : 0,
-          lastValue: vals.length ? vals[vals.length - 1] : null,
-          data: parsed.data
+          min: parsed.globalMin !== null ? parsed.globalMin : 0,
+          max: parsed.globalMax !== null ? parsed.globalMax : 0,
+          lastValue: parsed.data.length ? parsed.data[parsed.data.length - 1].nilai : null,
+          data: parsed.data,
+          series: parsed.series
         },
         false
       );
     }
   }
 
-  async function handleColumnChange() {
-    state.valueColIndex = parseInt(els.csvColSelect.value, 10) || 1;
+  async function handleSeriesChipToggle(colIdx) {
+    var list = state.valueColIndices.slice();
+    var pos = list.indexOf(colIdx);
+    if (pos !== -1) {
+      if (list.length <= 1) {
+        setStatus("Minimal 1 kolom nilai harus dipilih.", "idle");
+        return;
+      }
+      list.splice(pos, 1);
+    } else {
+      if (list.length >= MAX_MULTI_SERIES) {
+        setStatus("Maksimal " + MAX_MULTI_SERIES + " series dalam 1 grafik.", "error");
+        return;
+      }
+      list.push(colIdx);
+    }
+    state.valueColIndices = list;
+    state.valueColIndex = list[0];
     await reinspectCurrentCSV();
   }
 
@@ -1933,8 +2089,7 @@
     var reader = new FileReader();
     reader.onload = function (ev) {
       var rawText = String(ev.target.result || "");
-      var parsed = parseCSVClient(rawText, 1, state.maxRows, state.maxXLabels);
-      var vals = parsed.data.map(function (d) { return d.nilai; });
+      var parsed = parseCSVClient(rawText, [1], state.maxRows, state.maxXLabels);
       applyLoadedCSV(
         {
           path: file.path || "",
@@ -1942,15 +2097,17 @@
           fileName: file.name,
           headers: parsed.headers,
           valueColIndex: parsed.valueColIndex,
+          valueColIndices: parsed.valueColIndices,
           rowCount: parsed.data.length,
           totalRows: parsed.totalRows,
           truncated: parsed.truncated,
           autoSkipActive: parsed.autoSkipActive,
           xLabelCount: parsed.xLabelCount,
-          min: vals.length ? Math.min.apply(null, vals) : 0,
-          max: vals.length ? Math.max.apply(null, vals) : 0,
-          lastValue: vals.length ? vals[vals.length - 1] : null,
-          data: parsed.data
+          min: parsed.globalMin !== null ? parsed.globalMin : 0,
+          max: parsed.globalMax !== null ? parsed.globalMax : 0,
+          lastValue: parsed.data.length ? parsed.data[parsed.data.length - 1].nilai : null,
+          data: parsed.data,
+          series: parsed.series
         },
         false,
         true
@@ -1991,6 +2148,7 @@
       csvPath: state.csvPath,
       csvContent: state.csvPath ? "" : state.csvContent,
       valueColIndex: state.valueColIndex,
+      valueColIndices: state.valueColIndices,
       maxRows: state.maxRows,
       maxXLabels: state.maxXLabels,
       compName: els.compName.value.trim() || "Visualisasi_Data",
@@ -2060,6 +2218,7 @@
       csvPath: state.csvPath,
       csvContent: state.csvPath ? "" : state.csvContent,
       valueColIndex: state.valueColIndex,
+      valueColIndices: state.valueColIndices,
       maxRows: state.maxRows,
       maxXLabels: state.maxXLabels,
       compName: targetCompName,
@@ -2121,6 +2280,7 @@
       csvPath: state.csvPath,
       csvContent: state.csvPath ? "" : state.csvContent,
       valueColIndex: state.valueColIndex,
+      valueColIndices: state.valueColIndices,
       maxRows: state.maxRows,
       maxXLabels: state.maxXLabels,
       compName: els.compName.value.trim() || state.activeCompName || "Visualisasi_Data",
@@ -2692,7 +2852,6 @@
       }
     });
     els.btnChangeCsv.addEventListener("click", browseCSV);
-    els.csvColSelect.addEventListener("change", handleColumnChange);
     if (els.csvMaxRows) {
       els.csvMaxRows.addEventListener("change", handleMaxRowsChange);
     }

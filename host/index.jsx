@@ -9,6 +9,16 @@ $.global.CSVTableVisualizer = (function () {
   var HARD_MAX_ROWS = 1000;
   var AUTO_SKIP_THRESHOLD = 24;
   var MAX_AUTO_X_LABELS = 12;
+  var MAX_MULTI_SERIES = 6;
+  var SERIES_PALETTE = [
+    [64, 196, 255],   // Series 1: Cyan (#40C4FF)
+    [255, 138, 76],   // Series 2: Coral Orange (#FF8A4C)
+    [167, 139, 250],  // Series 3: Violet (#A78BFA)
+    [52, 211, 153],   // Series 4: Emerald (#34D399)
+    [244, 114, 182],  // Series 5: Rose (#F472B6)
+    [251, 191, 36]    // Series 6: Amber (#FBBF24)
+  ];
+  var SERIES_PALETTE_HEX = ["#40c4ff", "#ff8a4c", "#a78bfa", "#34d399", "#f472b6", "#fbbf24"];
   var DEFAULT_FONT = "RobotoMono-Regular";
 
   function applyDefaultFontSafe(textDoc, preferredFont) {
@@ -351,6 +361,150 @@ $.global.CSVTableVisualizer = (function () {
       : computeSampleIndices(totalCount, totalCount);
   }
 
+  function normalizeColIndices(requestedColIndices, fallbackColIdx, headerCount) {
+    var raw = [];
+    if (requestedColIndices && typeof requestedColIndices === "object" && requestedColIndices.length > 0) {
+      for (var i = 0; i < requestedColIndices.length; i++) raw.push(requestedColIndices[i]);
+    } else if (typeof requestedColIndices === "string" && trimStr(requestedColIndices)) {
+      var parts = requestedColIndices.split(",");
+      for (var j = 0; j < parts.length; j++) raw.push(parts[j]);
+    } else if (fallbackColIdx !== undefined && fallbackColIdx !== null) {
+      raw.push(fallbackColIdx);
+    }
+
+    var out = [];
+    var seen = {};
+    var maxCol = headerCount > 1 ? (headerCount - 1) : 1;
+    for (var k = 0; k < raw.length; k++) {
+      var n = parseInt(raw[k], 10);
+      if (isNaN(n) || n < 1) continue;
+      if (n > maxCol) continue;
+      if (!seen[String(n)]) {
+        seen[String(n)] = true;
+        out.push(n);
+        if (out.length >= MAX_MULTI_SERIES) break;
+      }
+    }
+    if (out.length === 0) out.push(1);
+    return out;
+  }
+
+  function parseCSVMulti(text, requestedColIndices, requestedMaxRows, requestedMaxXLabels) {
+    if (!text) {
+      return {
+        data: [], series: [], headers: [], valueColIndex: 1, valueColIndices: [1],
+        totalRows: 0, maxRows: HARD_MAX_ROWS, truncated: false,
+        autoSkipActive: false, xLabelCount: 0, maxXLabels: MAX_AUTO_X_LABELS,
+        globalMin: null, globalMax: null
+      };
+    }
+
+    text = String(text).replace(/^\uFEFF/, "");
+    var lines = text.split(/\r?\n/);
+
+    var headerIdx = -1;
+    for (var h = 0; h < lines.length; h++) {
+      if (trimStr(lines[h])) {
+        headerIdx = h;
+        break;
+      }
+    }
+    if (headerIdx === -1) {
+      return {
+        data: [], series: [], headers: [], valueColIndex: 1, valueColIndices: [1],
+        totalRows: 0, maxRows: HARD_MAX_ROWS, truncated: false,
+        autoSkipActive: false, xLabelCount: 0, maxXLabels: MAX_AUTO_X_LABELS,
+        globalMin: null, globalMax: null
+      };
+    }
+
+    var headerLine = trimStr(lines[headerIdx]);
+    var delimiter = headerLine.indexOf(";") !== -1 ? ";" : ",";
+    var rawHeaders = splitCSVLine(headerLine, delimiter);
+    var headers = [];
+    for (var hi = 0; hi < rawHeaders.length; hi++) {
+      headers.push(trimStr(rawHeaders[hi]) || ("Kolom " + (hi + 1)));
+    }
+
+    var headerCount = headers.length;
+    var colIndices = normalizeColIndices(requestedColIndices, 1, headerCount);
+    var effectiveMax = resolveEffectiveMaxRows(requestedMaxRows);
+    var effectiveMaxX = resolveMaxXLabels(requestedMaxXLabels);
+
+    var seriesList = [];
+    for (var s = 0; s < colIndices.length; s++) {
+      var ci = colIndices[s];
+      seriesList.push({
+        colIndex: ci,
+        name: headers[ci] || ("Series " + (s + 1)),
+        data: []
+      });
+    }
+
+    var totalValid = 0;
+    var globalMin = null;
+    var globalMax = null;
+
+    for (var i = headerIdx + 1; i < lines.length; i++) {
+      var line = trimStr(lines[i]);
+      if (!line) continue;
+
+      var cols = splitCSVLine(line, delimiter);
+      if (cols.length < 2) continue;
+
+      var tanggal = trimStr(cols[0]);
+      var rowVals = [];
+      var allValid = true;
+
+      for (var si = 0; si < colIndices.length; si++) {
+        var colIdx = colIndices[si];
+        var rawValStr = "";
+        if (headerCount <= 2 && cols.length > 2 && colIndices.length === 1) {
+          rawValStr = cols.slice(1).join(delimiter);
+        } else {
+          rawValStr = colIdx < cols.length ? cols[colIdx] : "";
+        }
+        var num = parseNumericString(rawValStr);
+        if (isNaN(num)) {
+          allValid = false;
+          break;
+        }
+        rowVals.push(num);
+      }
+
+      if (allValid) {
+        totalValid++;
+        if (seriesList[0].data.length < effectiveMax) {
+          for (var sj = 0; sj < seriesList.length; sj++) {
+            var v = rowVals[sj];
+            seriesList[sj].data.push({ tanggal: tanggal, nilai: v });
+            if (globalMin === null || v < globalMin) globalMin = v;
+            if (globalMax === null || v > globalMax) globalMax = v;
+          }
+        }
+      }
+    }
+
+    var primaryData = seriesList[0].data;
+    var xIndices = getXAxisIndices(primaryData.length, effectiveMaxX);
+
+    return {
+      data: primaryData,
+      series: seriesList,
+      headers: headers,
+      valueColIndex: colIndices[0],
+      valueColIndices: colIndices,
+      totalRows: totalValid,
+      maxRows: effectiveMax,
+      maxXLabels: effectiveMaxX,
+      truncated: totalValid > primaryData.length,
+      autoSkipActive: primaryData.length > AUTO_SKIP_THRESHOLD,
+      xLabelCount: xIndices.length,
+      globalMin: globalMin,
+      globalMax: globalMax
+    };
+  }
+
   function parseCSV(text, requestedColIdx, requestedMaxRows, requestedMaxXLabels) {
     if (!text) {
       return {
@@ -634,13 +788,13 @@ $.global.CSVTableVisualizer = (function () {
     for (var i = 1; i <= comp.numLayers; i++) {
       var lyr = comp.layer(i);
       var n = lyr.name;
-      if (n === "Line_Chart") {
+      if (n.indexOf("Line_Chart") === 0) {
         hasLine = true;
         if (lyr.enabled) lineVisible = true;
       } else if (n.indexOf("Bar_") === 0) {
         hasBar = true;
         if (lyr.enabled) barVisible = true;
-      } else if (n === "Dot_Cursor" || n.indexOf("Trail_") === 0) {
+      } else if (n.indexOf("Dot_Cursor") === 0 || n.indexOf("Trail_") === 0) {
         hasDot = true;
         if (lyr.enabled) dotVisible = true;
       }
@@ -1472,12 +1626,12 @@ $.global.CSVTableVisualizer = (function () {
     moveLayerToTop("Low_Line");
     moveLayerToTop("High_Line");
     moveLayerToTop("Tracking_HLine");
-    moveLayerToTop("Line_Fill");
-    moveLayerToTop("Line_Chart");
+    movePrefixToTop("Line_Fill");
+    movePrefixToTop("Line_Chart");
     moveLayerToTop("Low_Label");
     moveLayerToTop("High_Label");
     movePrefixToTop("Trail_");
-    moveLayerToTop("Dot_Cursor");
+    movePrefixToTop("Dot_Cursor");
     moveCalloutSuffixToTop("_Line");
     moveCalloutSuffixToTop("_RingA");
     moveCalloutSuffixToTop("_RingB");
@@ -1485,6 +1639,8 @@ $.global.CSVTableVisualizer = (function () {
     moveCalloutSuffixToTop("_Text");
     moveLayerToTop("Value_Indikator_BG");
     moveLayerToTop("Value_Indikator");
+    moveLayerToTop("Chart_Legend_Swatches");
+    movePrefixToTop("Legend_Label_");
     moveLayerToTop("Chart_Title");
     moveLayerToTop("Tracking_Guide_9x16");
     moveLayerToTop("Chart_Mover");
@@ -1529,6 +1685,17 @@ $.global.CSVTableVisualizer = (function () {
       return Math.abs(step * 10 - Math.round(step * 10)) < 1e-5 ? 1 : 2;
     }
     return 2;
+  }
+
+  function getChartBoundsMulti(seriesList, manualMin, manualMax) {
+    var combined = [];
+    for (var s = 0; s < seriesList.length; s++) {
+      var arr = seriesList[s].data;
+      for (var i = 0; i < arr.length; i++) {
+        combined.push(arr[i]);
+      }
+    }
+    return getChartBounds(combined, manualMin, manualMax);
   }
 
   // ── LOGIKA BOUNDS ──
@@ -1737,6 +1904,20 @@ $.global.CSVTableVisualizer = (function () {
       fxSize.property("Slider").setValue(120);
     }
     return fxSize;
+  }
+
+  function ensureSeriesColorEffects(ctrlLayer, seriesCount) {
+    var count = Math.min(MAX_MULTI_SERIES, Math.max(1, parseInt(seriesCount, 10) || 1));
+    for (var s = 2; s <= count; s++) {
+      var fxName = "Series " + s + " Color";
+      var fx = getEffectSafe(ctrlLayer, fxName);
+      if (!fx) {
+        fx = ctrlLayer.property("Effects").addProperty("ADBE Color Control");
+        fx.name = fxName;
+        var rgb = SERIES_PALETTE[s - 1] || [255, 138, 76];
+        try { fx.property("Color").setValue(hex(rgb[0], rgb[1], rgb[2])); } catch (e) {}
+      }
+    }
   }
 
   function ensureGridStyleEffects(ctrlLayer) {
@@ -1951,7 +2132,26 @@ $.global.CSVTableVisualizer = (function () {
       }
     }
 
+    var metaRead = readBuildMeta(ctrl);
+    var seriesNames = (metaRead && metaRead.seriesNames && metaRead.seriesNames.length > 0)
+      ? metaRead.seriesNames
+      : [];
+    var seriesCount = seriesNames.length > 1 ? seriesNames.length : 1;
+    var seriesColors = [];
+    seriesColors.push(readColor("Line color", "#40c4ff"));
+    for (var sc = 2; sc <= MAX_MULTI_SERIES; sc++) {
+      seriesColors.push(readColor("Series " + sc + " Color", SERIES_PALETTE_HEX[sc - 1] || "#ff8a4c"));
+    }
+
     return {
+      seriesCount: seriesCount,
+      seriesNames: seriesNames,
+      seriesColors: seriesColors,
+      series2Color: seriesColors[1],
+      series3Color: seriesColors[2],
+      series4Color: seriesColors[3],
+      series5Color: seriesColors[4],
+      series6Color: seriesColors[5],
       lineSize: readSlider("Line chart size", 3),
       dotCursorSize: readSlider("Dot cursor size", 20),
       dotTrailSize: readSlider("Dot trail size", 14),
@@ -2555,8 +2755,16 @@ $.global.CSVTableVisualizer = (function () {
     createRefLineAndLabel("Low_Line", "Low_Label", "LOW  " + formatCurrency(minVal, yDec), minRatio, "Low Color");
   }
 
-  function buildLineChart(comp, data, duration, bounds) {
-    removeLayersWithPrefix(comp, "Line_Chart");
+  function buildLineChartSingleSeries(comp, data, duration, bounds, seriesIdx) {
+    var isPrimary = !seriesIdx || seriesIdx === 0;
+    var lineName = isPrimary ? "Line_Chart" : ("Line_Chart_S" + (seriesIdx + 1));
+    var fillName = isPrimary ? "Line_Fill" : ("Line_Fill_S" + (seriesIdx + 1));
+    var strokeColorExpr = isPrimary
+      ? "thisComp.layer('Control').effect('Line color')('Color');"
+      : "try { thisComp.layer('Control').effect('Series " + (seriesIdx + 1) + " Color')('Color'); } catch(e) { [1, 0.54, 0.3, 1]; }";
+    var fillColorExpr = isPrimary
+      ? "try { thisComp.layer('Control').effect('Line Fill Color')('Color'); } catch(e) { thisComp.layer('Control').effect('Line color')('Color'); }"
+      : "try { thisComp.layer('Control').effect('Series " + (seriesIdx + 1) + " Color')('Color'); } catch(e) { [1, 0.54, 0.3, 1]; }";
 
     var m = getLayoutMetrics(comp);
     var pts = [];
@@ -2570,7 +2778,7 @@ $.global.CSVTableVisualizer = (function () {
     }
 
     var shapeLayer = comp.layers.addShape();
-    shapeLayer.name = "Line_Chart";
+    shapeLayer.name = lineName;
     shapeLayer.property("Transform").property("Position").setValue([m.anchorX, m.anchorY]);
 
     var contents = shapeLayer.property("Contents");
@@ -2606,8 +2814,7 @@ $.global.CSVTableVisualizer = (function () {
     stroke.property("Line Cap").setValue(2);
     stroke.property("Stroke Width").expression =
       "thisComp.layer('Control').effect('Line chart size')('Slider');";
-    stroke.property("Color").expression =
-      "thisComp.layer('Control').effect('Line color')('Color');";
+    stroke.property("Color").expression = strokeColorExpr;
 
     var trim = grp.property("Contents").addProperty("ADBE Vector Filter - Trim");
     trim.property("Start").setValue(0);
@@ -2623,14 +2830,27 @@ $.global.CSVTableVisualizer = (function () {
       );
     }
 
-    buildLineFill(comp, data, bounds, yRatios, pts);
+    buildLineFillSingleSeries(comp, data, bounds, yRatios, pts, lineName, fillName, fillColorExpr);
   }
 
-  // Area Gradient Fill directly beneath Line_Chart:
-  // Closed orthogonal polygon (siku left, right, bottom) synced to Line_Chart Trim Paths tip,
-  // with vertical fade reaching exact 0% opacity at the bottom baseline (_yBot).
-  function buildLineFill(comp, data, bounds, yRatios, curvePts) {
+  function buildLineChart(comp, data, duration, bounds) {
+    removeLayersWithPrefix(comp, "Line_Chart");
     removeLayersWithPrefix(comp, "Line_Fill");
+    buildLineChartSingleSeries(comp, data, duration, bounds, 0);
+  }
+
+  function buildLineChartMulti(comp, seriesList, duration, bounds) {
+    removeLayersWithPrefix(comp, "Line_Chart");
+    removeLayersWithPrefix(comp, "Line_Fill");
+    for (var s = 0; s < seriesList.length; s++) {
+      buildLineChartSingleSeries(comp, seriesList[s].data, duration, bounds, s);
+    }
+  }
+
+  // Area Gradient Fill directly beneath Line_Chart (or Line_Chart_Sk):
+  // Closed orthogonal polygon (siku left, right, bottom) synced to Line Trim Paths tip,
+  // with vertical fade reaching exact 0% opacity at the bottom baseline (_yBot).
+  function buildLineFillSingleSeries(comp, data, bounds, yRatios, curvePts, lineName, fillName, fillColorExpr) {
     if (!data || data.length < 2) return;
 
     var m = getLayoutMetrics(comp);
@@ -2646,7 +2866,7 @@ $.global.CSVTableVisualizer = (function () {
     for (var z = 0; z < fillPts.length; z++) zeroT.push([0, 0]);
 
     var fillLayer = comp.layers.addShape();
-    fillLayer.name = "Line_Fill";
+    fillLayer.name = fillName;
     fillLayer.property("Transform").property("Position").setValue([m.anchorX, m.anchorY]);
 
     var fc = fillLayer.property("Contents");
@@ -2664,7 +2884,7 @@ $.global.CSVTableVisualizer = (function () {
     fp.property("Path").expression =
       "try {\n" +
       MARGIN_EXPR_HEADER +
-      "var _line = thisComp.layer('Line_Chart');\n" +
+      "var _line = thisComp.layer('" + lineName + "');\n" +
       "var _trimEnd = _line.content('Line').content('Trim Paths 1').end;\n" +
       "var _ratios = [" + yRatios.join(",") + "];\n" +
       "var _n = _ratios.length;\n" +
@@ -2695,11 +2915,6 @@ $.global.CSVTableVisualizer = (function () {
     var fillProp = fgc.addProperty("ADBE Vector Graphic - Fill");
     fillProp.property("Color").setValue([1, 1, 1, 1]);
 
-    // Comp-space vertical alpha gradient (immune to dynamic ShapeLayer bounding-box shifts):
-    // 1. Gradient Ramp paints white (_yTop) -> black (_yBot) in fixed comp coordinates
-    // 2. Shift Channels maps Ramp Luminance -> Alpha (exact 0% opacity at _yBot)
-    // 3. Set Matte composites with Line_Fill's own pre-effect Shape alpha (crisp orthogonal polygon)
-    // 4. Fill colors the gradient live from Control -> Line Fill Color
     try {
       var rampFx = fillLayer.property("Effects").addProperty("ADBE Ramp");
       rampFx.name = "Gradient Alpha Map";
@@ -2732,8 +2947,7 @@ $.global.CSVTableVisualizer = (function () {
 
       var colorFx = fillLayer.property("Effects").addProperty("ADBE Fill");
       colorFx.name = "Fill Color";
-      colorFx.property("Color").expression =
-        "try { thisComp.layer('Control').effect('Line Fill Color')('Color'); } catch(e) { thisComp.layer('Control').effect('Line color')('Color'); }";
+      colorFx.property("Color").expression = fillColorExpr;
     } catch (eGrad) {}
 
     fillLayer.property("Transform").property("Opacity").expression =
@@ -2743,21 +2957,43 @@ $.global.CSVTableVisualizer = (function () {
       "    _on ? Math.min(100, Math.max(0, _ctrl.effect('Line Fill Opacity')('Slider'))) : 0;\n" +
       "} catch(e) { 0; }";
 
-    collapseShapeLayer(fillLayer, "Line_Fill", null, null);
+    collapseShapeLayer(fillLayer, fillName, null, null);
   }
 
-  // Unified single ShapeLayer ("Bar_Chart") containing all animated bars + 1 shared Fill
-  function buildBarChart(comp, data, duration, bounds) {
-    removeLayersWithPrefix(comp, "Bar_");
+  function buildLineFill(comp, data, bounds, yRatios, curvePts) {
+    removeLayersWithPrefix(comp, "Line_Fill");
+    buildLineFillSingleSeries(
+      comp,
+      data,
+      bounds,
+      yRatios,
+      curvePts,
+      "Line_Chart",
+      "Line_Fill",
+      "try { thisComp.layer('Control').effect('Line Fill Color')('Color'); } catch(e) { thisComp.layer('Control').effect('Line color')('Color'); }"
+    );
+  }
+
+  // Unified single ShapeLayer per series ("Bar_Chart", "Bar_Chart_S2", ...)
+  // Automatically groups bars side-by-side when totalSeries >= 2
+  function buildBarChartSingleSeries(comp, data, duration, bounds, seriesIdx, totalSeries) {
+    var isPrimary = !seriesIdx || seriesIdx === 0;
+    var barName = isPrimary ? "Bar_Chart" : ("Bar_Chart_S" + (seriesIdx + 1));
+    var colorExpr = isPrimary
+      ? "thisComp.layer('Control').effect('Bar color')('Color');"
+      : "try { thisComp.layer('Control').effect('Series " + (seriesIdx + 1) + " Color')('Color'); } catch(e) { [1, 0.54, 0.3, 1]; }";
+
+    var nSer = Math.max(1, totalSeries || 1);
+    var offsetMult = nSer > 1 ? (seriesIdx - (nSer - 1) / 2) : 0;
 
     var m = getLayoutMetrics(comp);
     var slotW = m.chartW / Math.max(1, data.length - 1);
-    var barW = Math.max(2, slotW * 0.4);
+    var barW = nSer > 1 ? Math.max(2, (slotW * 0.72) / nSer) : Math.max(2, slotW * 0.4);
     var growDuration = Math.min(0.5, duration * 0.2);
     var maxDelay = Math.max(0, duration - growDuration);
 
     var shapeLayer = comp.layers.addShape();
-    shapeLayer.name = "Bar_Chart";
+    shapeLayer.name = barName;
     shapeLayer.property("Transform").property("Position").setValue([m.anchorX, m.anchorY]);
 
     var contents = shapeLayer.property("Contents");
@@ -2768,7 +3004,8 @@ $.global.CSVTableVisualizer = (function () {
         var ratio = (data[i].nilai - bounds.min) / bounds.range;
         var clampedRatio = Math.max(0, Math.min(1, ratio));
         var barH = Math.max(4, clampedRatio * m.chartH);
-        var xLocal = (m.xStartAbs + frac * m.chartW) - m.anchorX;
+        var xOffsetInit = offsetMult * (barW + 2);
+        var xLocal = (m.xStartAbs + frac * m.chartW) - m.anchorX + xOffsetInit;
         var yLocal = m.yBaseAbs - m.anchorY;
 
         var grp = contents.addProperty("ADBE Vector Group");
@@ -2800,11 +3037,21 @@ $.global.CSVTableVisualizer = (function () {
         var grpTransform = grp.property("Transform");
         grpTransform.property("Anchor Point").setValue([0, 0]);
         grpTransform.property("Position").setValue([xLocal, yLocal]);
-        grpTransform.property("Position").expression =
-          "try {\n" +
-          MARGIN_EXPR_HEADER +
-          "[_cStart + (" + frac.toFixed(6) + ") * _cW - _ax, _yBot - _ay];\n" +
-          "} catch(e) { value; }";
+        if (nSer > 1) {
+          grpTransform.property("Position").expression =
+            "try {\n" +
+            MARGIN_EXPR_HEADER +
+            "var _bs = _ctrl.effect('Bar size')('Slider');\n" +
+            "var _dxG = (" + offsetMult.toFixed(4) + ") * (_bs + 2);\n" +
+            "[_cStart + (" + frac.toFixed(6) + ") * _cW - _ax + _dxG, _yBot - _ay];\n" +
+            "} catch(e) { value; }";
+        } else {
+          grpTransform.property("Position").expression =
+            "try {\n" +
+            MARGIN_EXPR_HEADER +
+            "[_cStart + (" + frac.toFixed(6) + ") * _cW - _ax, _yBot - _ay];\n" +
+            "} catch(e) { value; }";
+        }
 
         var scProp = grpTransform.property("Scale");
         var delay = (i / Math.max(1, data.length - 1)) * maxDelay;
@@ -2827,19 +3074,34 @@ $.global.CSVTableVisualizer = (function () {
 
     // Single shared Fill paints all Bar_* groups above it cleanly
     var fill = contents.addProperty("ADBE Vector Graphic - Fill");
-    fill.property("Color").expression =
-      "thisComp.layer('Control').effect('Bar color')('Color');";
+    fill.property("Color").expression = colorExpr;
 
-    collapseShapeLayer(shapeLayer, "Bar_Chart", null, null);
+    collapseShapeLayer(shapeLayer, barName, null, null);
   }
 
-  function buildDotChart(comp, data, duration, bounds, maxXLabels) {
-    removeLayersWithPrefix(comp, "Dot_Cursor");
-    removeLayersWithPrefix(comp, "Trail_");
+  function buildBarChart(comp, data, duration, bounds) {
+    removeLayersWithPrefix(comp, "Bar_");
+    buildBarChartSingleSeries(comp, data, duration, bounds, 0, 1);
+  }
+
+  function buildBarChartMulti(comp, seriesList, duration, bounds) {
+    removeLayersWithPrefix(comp, "Bar_");
+    for (var s = 0; s < seriesList.length; s++) {
+      buildBarChartSingleSeries(comp, seriesList[s].data, duration, bounds, s, seriesList.length);
+    }
+  }
+
+  function buildDotChartSingleSeries(comp, data, duration, bounds, maxXLabels, seriesIdx) {
+    var isPrimary = !seriesIdx || seriesIdx === 0;
+    var dotName = isPrimary ? "Dot_Cursor" : ("Dot_Cursor_S" + (seriesIdx + 1));
+    var trailPrefix = isPrimary ? "Trail_" : ("Trail_S" + (seriesIdx + 1) + "_");
+    var lineTargetName = isPrimary ? "Line_Chart" : ("Line_Chart_S" + (seriesIdx + 1));
+    var colorExpr = isPrimary
+      ? "thisComp.layer('Control').effect('Dot color')('Color');"
+      : "try { thisComp.layer('Control').effect('Series " + (seriesIdx + 1) + " Color')('Color'); } catch(e) { [1, 0.54, 0.3, 1]; }";
 
     var m = getLayoutMetrics(comp);
 
-    // Precompute normalized Y ratios for margin-aware standalone fallback when Line_Chart is absent
     var yRatios = [];
     for (var p = 0; p < data.length; p++) {
       yRatios.push(((data[p].nilai - bounds.min) / bounds.range).toFixed(6));
@@ -2847,7 +3109,7 @@ $.global.CSVTableVisualizer = (function () {
     var yRatiosStr = "[" + yRatios.join(",") + "]";
 
     var dotLayer = comp.layers.addShape();
-    dotLayer.name = "Dot_Cursor";
+    dotLayer.name = dotName;
     var contents = dotLayer.property("Contents");
     var grp = contents.addProperty("ADBE Vector Group");
     grp.name = "Dot";
@@ -2858,13 +3120,12 @@ $.global.CSVTableVisualizer = (function () {
       "var s = thisComp.layer('Control').effect('Dot cursor size')('Slider');\n[s, s];";
 
     var fill = grpContent.addProperty("ADBE Vector Graphic - Fill");
-    fill.property("Color").expression =
-      "thisComp.layer('Control').effect('Dot color')('Color');";
+    fill.property("Color").expression = colorExpr;
 
     var posProp = dotLayer.property("Transform").property("Position");
-    var exprCode =
+    posProp.expression =
       "try {\n" +
-      "    var targetLayer = thisComp.layer('Line_Chart');\n" +
+      "    var targetLayer = thisComp.layer('" + lineTargetName + "');\n" +
       "    var trimEnd = targetLayer.content('Line').content('Trim Paths 1').end;\n" +
       "    var pathProp = targetLayer.content('Line').content('Path 1').path;\n" +
       "    var pt = pathProp.pointOnPath(trimEnd / 100);\n" +
@@ -2882,9 +3143,7 @@ $.global.CSVTableVisualizer = (function () {
       "    var yr = ratios[i0] + (ratios[i1] - ratios[i0]) * f;\n" +
       "    [_cStart + prog * _cW, _yBot - yr * _yH];\n" +
       "}";
-    posProp.expression = exprCode;
 
-    // Snap Trail_* dots 100% to the exact same indices as Grid_VLine_* & XLabel_*
     var trailIndices = getXAxisIndices(data.length, maxXLabels);
 
     for (var ti = 0; ti < trailIndices.length; ti++) {
@@ -2895,7 +3154,7 @@ $.global.CSVTableVisualizer = (function () {
       var y = m.yBaseAbs - yRatio * m.chartH;
 
       var trailLayer = comp.layers.addShape();
-      trailLayer.name = "Trail_" + i;
+      trailLayer.name = trailPrefix + i;
       var tc = trailLayer.property("Contents");
       var tg = tc.addProperty("ADBE Vector Group");
       tg.name = "Trail";
@@ -2905,8 +3164,7 @@ $.global.CSVTableVisualizer = (function () {
       te.property("Size").expression =
         "var s = thisComp.layer('Control').effect('Dot trail size')('Slider');\n[s, s];";
       var tf = tgc.addProperty("ADBE Vector Graphic - Fill");
-      tf.property("Color").expression =
-        "thisComp.layer('Control').effect('Dot color')('Color');";
+      tf.property("Color").expression = colorExpr;
 
       trailLayer.property("Transform").property("Position").setValue([x, y]);
       trailLayer.property("Transform").property("Position").expression =
@@ -2916,12 +3174,11 @@ $.global.CSVTableVisualizer = (function () {
         "} catch(e) { value; }";
       trailLayer.inPoint = 0;
 
-      // Sub-pixel accurate trigger (margin-aware): appears the exact frame Line_Chart tip reaches xLocal
       var opacityProp = trailLayer.property("Transform").property("Opacity");
-      var opacityExpr =
+      opacityProp.expression =
         "try {\n" +
         MARGIN_EXPR_HEADER +
-        "    var targetLayer = thisComp.layer('Line_Chart');\n" +
+        "    var targetLayer = thisComp.layer('" + lineTargetName + "');\n" +
         "    var trimEnd = targetLayer.content('Line').content('Trim Paths 1').end;\n" +
         "    var pathProp = targetLayer.content('Line').content('Path 1').path;\n" +
         "    var pt = pathProp.pointOnPath(trimEnd / 100);\n" +
@@ -2933,10 +3190,103 @@ $.global.CSVTableVisualizer = (function () {
         "    var prog = tNorm * tNorm * (3 - 2 * tNorm);\n" +
         "    (prog * " + Math.max(1, data.length - 1) + " >= " + i + ") ? 50 : 0;\n" +
         "}";
-      opacityProp.expression = opacityExpr;
+    }
+  }
+
+  function buildDotChart(comp, data, duration, bounds, maxXLabels) {
+    removeLayersWithPrefix(comp, "Dot_Cursor");
+    removeLayersWithPrefix(comp, "Trail_");
+    buildDotChartSingleSeries(comp, data, duration, bounds, maxXLabels, 0);
+    pruneOrphanedCallouts(comp, data.length);
+  }
+
+  function buildDotChartMulti(comp, seriesList, duration, bounds, maxXLabels) {
+    removeLayersWithPrefix(comp, "Dot_Cursor");
+    removeLayersWithPrefix(comp, "Trail_");
+    for (var s = 0; s < seriesList.length; s++) {
+      buildDotChartSingleSeries(comp, seriesList[s].data, duration, bounds, maxXLabels, s);
+    }
+    if (seriesList.length > 0) {
+      pruneOrphanedCallouts(comp, seriesList[0].data.length);
+    }
+  }
+
+  // Horizontal Legend built automatically when seriesList.length >= 2
+  function buildChartLegend(comp, seriesList, preferredFont) {
+    removeLayersWithPrefix(comp, "Chart_Legend_Swatches");
+    removeLayersWithPrefix(comp, "Legend_Label_");
+    if (!seriesList || seriesList.length < 2) return;
+
+    var activeFont = resolveActiveCompFont(comp, preferredFont);
+    var legendY = 104;
+    var swatchW = 12;
+    var swatchGap = 7;
+    var itemGap = 24;
+
+    var labelLayers = [];
+    var itemWidths = [];
+    var totalW = 0;
+
+    for (var s = 0; s < seriesList.length; s++) {
+      var lblName = "Legend_Label_" + (s + 1);
+      var txtLyr = comp.layers.addText(String(seriesList[s].name || ("Series " + (s + 1))));
+      txtLyr.name = lblName;
+
+      var td = txtLyr.property("Source Text").value;
+      td.resetCharStyle();
+      applyDefaultFontSafe(td, activeFont);
+      td.fontSize = 15;
+      td.fillColor = [0.88, 0.9, 0.94];
+      td.justification = ParagraphJustification.LEFT_JUSTIFY;
+      txtLyr.property("Source Text").setValue(td);
+
+      var rect = txtLyr.sourceRectAtTime(0, false);
+      var textW = (rect && rect.width > 0) ? rect.width : (String(seriesList[s].name).length * 9);
+      txtLyr.property("Transform").property("Anchor Point").setValue([
+        rect ? rect.left : 0,
+        rect ? (rect.top + rect.height / 2) : -6
+      ]);
+
+      labelLayers.push(txtLyr);
+      var wItem = swatchW + swatchGap + textW;
+      itemWidths.push(wItem);
+      totalW += wItem;
+      if (s > 0) totalW += itemGap;
     }
 
-    pruneOrphanedCallouts(comp, data.length);
+    var startX = (comp.width - totalW) / 2;
+    var curX = startX;
+
+    var swLayer = comp.layers.addShape();
+    swLayer.name = "Chart_Legend_Swatches";
+    swLayer.property("Transform").property("Position").setValue([comp.width / 2, legendY]);
+    var swContents = swLayer.property("Contents");
+
+    for (var j = 0; j < seriesList.length; j++) {
+      var swCenterX = curX + swatchW / 2;
+      var textX = curX + swatchW + swatchGap;
+
+      labelLayers[j].property("Transform").property("Position").setValue([textX, legendY]);
+
+      var gSw = swContents.addProperty("ADBE Vector Group");
+      gSw.name = "Legend_Swatch_" + (j + 1);
+      var gc = gSw.property("Contents");
+      var rSw = gc.addProperty("ADBE Vector Shape - Rect");
+      rSw.property("Size").setValue([swatchW, swatchW]);
+      rSw.property("Position").setValue([swCenterX - comp.width / 2, 0]);
+      var rcSw = gc.addProperty("ADBE Vector Filter - RC");
+      rcSw.property("Radius").setValue(3);
+      var fSw = gc.addProperty("ADBE Vector Graphic - Fill");
+      var rgbDef = SERIES_PALETTE[j] || [64, 196, 255];
+      fSw.property("Color").setValue(hex(rgbDef[0], rgbDef[1], rgbDef[2]));
+      fSw.property("Color").expression = j === 0
+        ? "try { thisComp.layer('Control').effect('Line color')('Color'); } catch(e) { [0.25, 0.77, 1, 1]; }"
+        : "try { thisComp.layer('Control').effect('Series " + (j + 1) + " Color')('Color'); } catch(e) { [1, 0.54, 0.3, 1]; }";
+
+      curX += itemWidths[j] + itemGap;
+    }
+
+    collapseShapeLayer(swLayer, "Chart_Legend_Swatches", null, null);
   }
 
   function refreshExistingCallouts(comp, data, bounds, durAnim, meta) {
@@ -3422,6 +3772,160 @@ $.global.CSVTableVisualizer = (function () {
     buildIndicatorBgExpressions(bgLayer, maxRect.width, maxRect.height, maxRect.top);
   }
 
+  function buildValueIndikatorMulti(comp, seriesList, duration, prefix, suffix, numDecimals, preferredFont) {
+    if (!seriesList || seriesList.length <= 1) {
+      if (seriesList && seriesList.length === 1) {
+        buildValueIndikatorManual(comp, seriesList[0].data, duration, prefix, suffix, numDecimals, preferredFont);
+      }
+      return;
+    }
+
+    var activeFont = resolveActiveCompFont(comp, preferredFont);
+    removeLayersWithPrefix(comp, "Value_Indikator");
+
+    var m = getLayoutMetrics(comp);
+    var ctrlLayer = getOrCreateControlLayer(comp, 24);
+    ensureIndicatorEffects(ctrlLayer);
+
+    var d = Math.max(0, Math.min(4, parseInt(numDecimals, 10) || 0));
+    var prefStr = String(prefix || "");
+    var suffStr = String(suffix || "");
+    var prefEsc = prefStr.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+    var suffEsc = suffStr.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+
+    var widestLines = [];
+    var seriesJsonParts = [];
+
+    for (var s = 0; s < seriesList.length; s++) {
+      var sr = seriesList[s];
+      var sData = sr.data;
+      var sName = String(sr.name || ("S" + (s + 1)));
+      var sNameEsc = sName.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+      var lineTargetName = s === 0 ? "Line_Chart" : ("Line_Chart_S" + (s + 1));
+
+      var vals = [];
+      var maxAbsVal = 0;
+      var hasNeg = false;
+      for (var i = 0; i < sData.length; i++) {
+        vals.push(sData[i].nilai);
+        if (Math.abs(sData[i].nilai) > maxAbsVal) maxAbsVal = Math.abs(sData[i].nilai);
+        if (sData[i].nilai < 0) hasNeg = true;
+      }
+      var sampleMaxFmt = formatCurrency(hasNeg ? -maxAbsVal : maxAbsVal, d);
+      widestLines.push(sName + ": " + prefStr + sampleMaxFmt.replace(/[0-9]/g, "8") + suffStr);
+      seriesJsonParts.push("{name:'" + sNameEsc + "',layer:'" + lineTargetName + "',vals:[" + vals.join(",") + "]}");
+    }
+
+    var widestStr = widestLines.join("\r");
+
+    var alignVal = 1;
+    try {
+      alignVal = Math.round(getEffectSafe(ctrlLayer, "Indicator Align").property("Slider").value);
+    } catch (eA) {}
+    var justif =
+      alignVal === 0
+        ? ParagraphJustification.LEFT_JUSTIFY
+        : (alignVal === 2 ? ParagraphJustification.RIGHT_JUSTIFY : ParagraphJustification.CENTER_JUSTIFY);
+
+    var tagLayer = comp.layers.addText(widestStr);
+    tagLayer.name = "Value_Indikator";
+    tagLayer.comment = widestStr;
+
+    var tagTextProp = tagLayer.property("Source Text");
+    var tagTextVal = tagTextProp.value;
+    tagTextVal.resetCharStyle();
+    applyDefaultFontSafe(tagTextVal, activeFont);
+    tagTextVal.fontSize = 20;
+    tagTextVal.fillColor = [1, 1, 1];
+    tagTextVal.justification = justif;
+    tagTextProp.setValue(tagTextVal);
+
+    var maxRect = tagLayer.sourceRectAtTime(0, false);
+
+    try {
+      var fillFx = tagLayer.property("Effects").addProperty("ADBE Fill");
+      fillFx.name = "Indicator Text Fill";
+      fillFx.property("Color").expression =
+        "try { thisComp.layer('Control').effect('Indicator Text Color')('Color'); } catch(e) { [1, 1, 1, 1]; }";
+    } catch (eFill) {}
+
+    tagTextProp.expression =
+      MARGIN_EXPR_HEADER +
+      "var _series = [" + seriesJsonParts.join(",") + "];\n" +
+      "var _out = [];\n" +
+      "for (var _si = 0; _si < _series.length; _si++) {\n" +
+      "    var _sr = _series[_si];\n" +
+      "    var _prog = 0;\n" +
+      "    try {\n" +
+      "        var _tl = thisComp.layer(_sr.layer);\n" +
+      "        var _te = _tl.content('Line').content('Trim Paths 1').end;\n" +
+      "        var _pp = _tl.content('Line').content('Path 1').path;\n" +
+      "        var _pt = _pp.pointOnPath(_te / 100);\n" +
+      "        _prog = (_pt[0] - (_cStart - _ax)) / _cW;\n" +
+      "        if (_prog < 0) _prog = 0;\n" +
+      "        if (_prog > 1) _prog = 1;\n" +
+      "    } catch(err) {\n" +
+      "        var _dur = " + duration + ";\n" +
+      "        var _tn = Math.min(1, Math.max(0, time / _dur));\n" +
+      "        _prog = _tn * _tn * (3 - 2 * _tn);\n" +
+      "    }\n" +
+      "    var _v = _sr.vals;\n" +
+      "    var _di = _prog * (_v.length - 1);\n" +
+      "    var _i0 = Math.floor(_di);\n" +
+      "    var _i1 = Math.min(_v.length - 1, Math.ceil(_di));\n" +
+      "    var _cv = _v[_i0] + (_v[_i1] - _v[_i0]) * (_di - _i0);\n" +
+      "    if (isNaN(_cv)) _cv = _v[_i0];\n" +
+      "    var _neg = _cv < 0;\n" +
+      "    var _fs = Math.abs(_cv).toFixed(" + d + ");\n" +
+      "    if (parseFloat(_fs) === 0) _neg = false;\n" +
+      "    var _ps = _fs.split('.');\n" +
+      "    var _ms = _ps[0];\n" +
+      "    var _ds = (" + d + " > 0 && _ps.length > 1) ? (',' + _ps[1]) : '';\n" +
+      "    var _rg = /(\\d+)(\\d{3})/;\n" +
+      "    while (_rg.test(_ms)) { _ms = _ms.replace(_rg, '$1.$2'); }\n" +
+      "    _out.push(_sr.name + ': " + prefEsc + "' + (_neg ? '-' : '') + _ms + _ds + '" + suffEsc + "');\n" +
+      "}\n" +
+      "_out.join('\\r');";
+
+    var defaultIndPos = [m.w / 2, (m.h / 2) - 150];
+    if (layerExists(comp, "Chart_Mover")) {
+      tagLayer.property("Transform").property("Position").setValue([1119, 897]);
+      var trackMeta = readBuildMeta(ctrlLayer);
+      trackMeta.preTrackIndPos = defaultIndPos;
+      writeBuildMeta(ctrlLayer, trackMeta);
+    } else {
+      tagLayer.property("Transform").property("Position").setValue(defaultIndPos);
+    }
+    tagLayer.property("Transform").property("Scale").expression =
+      "try { var s = thisComp.layer('Control').effect('Indicator Size')('Slider'); [s, s]; } catch(e) { value; }";
+
+    var bgLayer = comp.layers.addShape();
+    bgLayer.name = "Value_Indikator_BG";
+    bgLayer.parent = tagLayer;
+    bgLayer.property("Transform").property("Anchor Point").setValue([0, 0]);
+    bgLayer.property("Transform").property("Position").setValue([0, 0]);
+    bgLayer.property("Transform").property("Scale").setValue([100, 100]);
+    bgLayer.property("Transform").property("Rotation").setValue(0);
+
+    var bgContents = bgLayer.property("Contents");
+    var bgGroup = bgContents.addProperty("ADBE Vector Group");
+    bgGroup.name = "Background_Box";
+    var bgShapes = bgGroup.property("Contents");
+
+    bgShapes.addProperty("ADBE Vector Shape - Rect");
+    bgShapes.addProperty("ADBE Vector Filter - RC").property("Radius").setValue(8);
+    bgShapes.addProperty("ADBE Vector Graphic - Fill");
+
+    var rectStroke = bgShapes.addProperty("ADBE Vector Graphic - Stroke");
+    rectStroke.property("Color").expression =
+      "try { thisComp.layer('Control').effect('Line color')('Color'); } catch(e) { [0.25, 0.77, 1, 1]; }";
+    rectStroke.property("Stroke Width").setValue(1);
+    rectStroke.property("Opacity").expression =
+      "try { var op = thisComp.layer('Control').effect('Indicator BG Opacity')('Slider'); Math.min(35, op * 0.35); } catch(e) { 30; }";
+
+    buildIndicatorBgExpressions(bgLayer, maxRect.width, maxRect.height, maxRect.top);
+  }
+
   function addChartTitle(comp, titleText) {
     if (layerExists(comp, "Chart_Title")) {
       var existingLayer = comp.layer("Chart_Title");
@@ -3717,32 +4221,50 @@ $.global.CSVTableVisualizer = (function () {
     return comps;
   }
 
-  function buildCSVSummary(filePath, fileName, rawText, valueColIndex, maxRows, maxXLabels) {
-    var parsed = parseCSV(rawText, valueColIndex, maxRows, maxXLabels);
+  function buildCSVSummary(filePath, fileName, rawText, valueColIndices, maxRows, maxXLabels) {
+    var parsed = parseCSVMulti(rawText, valueColIndices, maxRows, maxXLabels);
     var data = parsed.data;
-    var minV = null;
-    var maxV = null;
-    if (data.length > 0) {
-      var vals = [];
-      for (var i = 0; i < data.length; i++) vals.push(data[i].nilai);
-      minV = Math.min.apply(null, vals);
-      maxV = Math.max.apply(null, vals);
-    }
-    // Downsample sparkline preview points cleanly to max 80 points so JSON payload stays tiny
-    var previewData = data;
-    if (data.length > 80) {
-      var pIdx = computeSampleIndices(data.length, 80);
-      previewData = [];
+    var minV = parsed.globalMin;
+    var maxV = parsed.globalMax;
+
+    function downsamplePoints(arr) {
+      if (!arr || arr.length <= 80) return arr || [];
+      var pIdx = computeSampleIndices(arr.length, 80);
+      var out = [];
       for (var pi = 0; pi < pIdx.length; pi++) {
-        previewData.push(data[pIdx[pi]]);
+        out.push(arr[pIdx[pi]]);
       }
+      return out;
     }
+
+    var previewData = downsamplePoints(data);
+    var seriesPreview = [];
+    for (var s = 0; s < parsed.series.length; s++) {
+      var sr = parsed.series[s];
+      var sData = sr.data;
+      var sMin = null;
+      var sMax = null;
+      for (var k = 0; k < sData.length; k++) {
+        if (sMin === null || sData[k].nilai < sMin) sMin = sData[k].nilai;
+        if (sMax === null || sData[k].nilai > sMax) sMax = sData[k].nilai;
+      }
+      seriesPreview.push({
+        colIndex: sr.colIndex,
+        name: sr.name,
+        min: sMin,
+        max: sMax,
+        lastValue: sData.length > 0 ? sData[sData.length - 1].nilai : null,
+        data: downsamplePoints(sData)
+      });
+    }
+
     return {
       ok: true,
       path: filePath,
       fileName: fileName,
       headers: parsed.headers,
       valueColIndex: parsed.valueColIndex,
+      valueColIndices: parsed.valueColIndices,
       rowCount: data.length,
       totalRows: parsed.totalRows,
       maxRows: parsed.maxRows,
@@ -3753,7 +4275,8 @@ $.global.CSVTableVisualizer = (function () {
       min: minV,
       max: maxV,
       lastValue: data.length > 0 ? data[data.length - 1].nilai : null,
-      data: previewData
+      data: previewData,
+      series: seriesPreview
     };
   }
 
@@ -3796,7 +4319,7 @@ $.global.CSVTableVisualizer = (function () {
             f.fsName,
             decodeURI(f.name),
             rawText,
-            params.valueColIndex,
+            params.valueColIndices || params.valueColIndex,
             params.maxRows,
             params.maxXLabels
           )
@@ -3881,6 +4404,10 @@ $.global.CSVTableVisualizer = (function () {
             effectName === "Grid Opacity")
         ) {
           ensureGridStyleEffects(ctrl);
+          fx = getEffectSafe(ctrl, effectName);
+        } else if (!fx && /^Series ([2-6]) Color$/.test(effectName)) {
+          var sMatch = /^Series ([2-6]) Color$/.exec(effectName);
+          ensureSeriesColorEffects(ctrl, parseInt(sMatch[1], 10));
           fx = getEffectSafe(ctrl, effectName);
         } else if (!fx && effectName === "Tracking H-Line Size") {
           fx = ensureTrackingHLineSize(ctrl);
@@ -4151,11 +4678,11 @@ $.global.CSVTableVisualizer = (function () {
         for (var i = 1; i <= comp.numLayers; i++) {
           var lyr = comp.layer(i);
           var n = lyr.name;
-          if (mode === "line" && (n === "Line_Chart" || n === "Line_Fill")) {
+          if (mode === "line" && (n.indexOf("Line_Chart") === 0 || n.indexOf("Line_Fill") === 0)) {
             lyr.enabled = nextEnabled;
           } else if (mode === "bar" && n.indexOf("Bar_") === 0) {
             lyr.enabled = nextEnabled;
-          } else if (mode === "dot" && (n === "Dot_Cursor" || n.indexOf("Trail_") === 0)) {
+          } else if (mode === "dot" && (n.indexOf("Dot_Cursor") === 0 || n.indexOf("Trail_") === 0)) {
             lyr.enabled = nextEnabled;
           }
         }
@@ -4214,7 +4741,7 @@ $.global.CSVTableVisualizer = (function () {
           var lName = lyr.name;
           var matchKind = "";
 
-          if (targets.title && lName === "Chart_Title") matchKind = "title";
+          if (targets.title && (lName === "Chart_Title" || lName.indexOf("Legend_Label_") === 0)) matchKind = "title";
           else if (targets.xLabel && lName.indexOf("XLabel_") === 0) matchKind = "xLabel";
           else if (targets.yLabel && (lName.indexOf("YLabel_") === 0 || lName === "High_Label" || lName === "Low_Label")) matchKind = lName.indexOf("YLabel_") === 0 ? "yLabel" : "hlLabel";
           else if (targets.valueIndikator && lName === "Value_Indikator") matchKind = "value";
@@ -4532,8 +5059,9 @@ $.global.CSVTableVisualizer = (function () {
           return stringifyJSON({ ok: false, message: "File CSV tidak ditemukan." });
         }
 
-        var parsed = parseCSV(rawText, params.valueColIndex, params.maxRows);
+        var parsed = parseCSVMulti(rawText, params.valueColIndices || params.valueColIndex, params.maxRows, params.maxXLabels);
         var data = parsed.data;
+        var seriesList = parsed.series;
         if (data.length < 2) {
           return stringifyJSON({
             ok: false,
@@ -4565,7 +5093,7 @@ $.global.CSVTableVisualizer = (function () {
           ? NaN
           : parseNumericString(params.maxY);
 
-        var bounds = getChartBounds(data, manualMin, manualMax);
+        var bounds = getChartBoundsMulti(seriesList, manualMin, manualMax);
 
         app.beginUndoGroup("CSVTableVisualizer: Generate " + mode);
         undoStarted = true;
@@ -4586,10 +5114,18 @@ $.global.CSVTableVisualizer = (function () {
 
         var m = getLayoutMetrics(comp);
         var slotW = m.chartW / (data.length - 1);
-        var defaultBarW = Math.max(2, slotW * 0.4);
+        var defaultBarW = seriesList.length > 1
+          ? Math.max(2, (slotW * 0.72) / seriesList.length)
+          : Math.max(2, slotW * 0.4);
 
         var ctrlLayer = getOrCreateControlLayer(comp, defaultBarW);
+        if (seriesList.length > 1) {
+          ensureSeriesColorEffects(ctrlLayer, seriesList.length);
+        }
         var meta = readBuildMeta(ctrlLayer);
+
+        var seriesNames = [];
+        for (var sn = 0; sn < seriesList.length; sn++) seriesNames.push(seriesList[sn].name);
 
         var effectiveMaxX = resolveMaxXLabels(params.maxXLabels);
         var dimSig = comp.width + "x" + comp.height;
@@ -4603,6 +5139,7 @@ $.global.CSVTableVisualizer = (function () {
 
         addBackground(comp);
         addChartTitle(comp, chartTitle);
+        buildChartLegend(comp, seriesList, "");
 
         // Smart Signature Caching:
         // Only rebuild X/Y labels, unified Grid_Lines, and Tracking_HLine when missing or when data/bounds/dimensions actually changed.
@@ -4652,6 +5189,8 @@ $.global.CSVTableVisualizer = (function () {
         meta.dimSig = dimSig;
         if (params.csvPath) meta.csvPath = params.csvPath;
         meta.valueColIndex = parsed.valueColIndex;
+        meta.valueColIndices = parsed.valueColIndices;
+        meta.seriesNames = seriesNames;
         meta.maxRows = params.maxRows !== undefined ? params.maxRows : 0;
         meta.maxXLabels = effectiveMaxX;
         meta.durAnim = durAnim;
@@ -4660,16 +5199,17 @@ $.global.CSVTableVisualizer = (function () {
         meta.boundsRange = bounds.range;
         writeBuildMeta(ctrlLayer, meta);
 
+        var seriesTag = seriesList.length > 1 ? (" (" + seriesList.length + " series)") : "";
         var msg = "";
         if (mode === "line") {
-          buildLineChart(comp, data, durAnim, bounds);
-          msg = "Line Chart berhasil dibuat pada '" + compName + "'.";
+          buildLineChartMulti(comp, seriesList, durAnim, bounds);
+          msg = "Line Chart" + seriesTag + " berhasil dibuat pada '" + compName + "'.";
         } else if (mode === "bar") {
-          buildBarChart(comp, data, durAnim, bounds);
-          msg = "Bar Chart berhasil dibuat pada '" + compName + "'.";
+          buildBarChartMulti(comp, seriesList, durAnim, bounds);
+          msg = "Bar Chart" + seriesTag + " berhasil dibuat pada '" + compName + "'.";
         } else {
-          buildDotChart(comp, data, durAnim, bounds, effectiveMaxX);
-          msg = "Dot Chart berhasil ditambahkan ke '" + compName + "'.";
+          buildDotChartMulti(comp, seriesList, durAnim, bounds, effectiveMaxX);
+          msg = "Dot Chart" + seriesTag + " berhasil ditambahkan ke '" + compName + "'.";
         }
 
         addBackground(comp);
@@ -4746,17 +5286,18 @@ $.global.CSVTableVisualizer = (function () {
           });
         }
 
-        var effectiveCol =
+        var effectiveCols =
           params.csvPath || params.csvContent
-            ? params.valueColIndex
-            : (meta.valueColIndex !== undefined ? meta.valueColIndex : params.valueColIndex);
+            ? (params.valueColIndices || params.valueColIndex)
+            : (meta.valueColIndices || (meta.valueColIndex !== undefined ? meta.valueColIndex : params.valueColIndex));
         var effectiveMaxRows =
           params.csvPath || params.csvContent
             ? params.maxRows
             : (meta.maxRows !== undefined ? meta.maxRows : params.maxRows);
 
-        var parsed = parseCSV(rawText, effectiveCol, effectiveMaxRows);
+        var parsed = parseCSVMulti(rawText, effectiveCols, effectiveMaxRows);
         var data = parsed.data;
+        var seriesList = parsed.series;
         if (data.length < 2) {
           return stringifyJSON({ ok: false, message: "Data CSV terlalu sedikit." });
         }
@@ -4779,7 +5320,7 @@ $.global.CSVTableVisualizer = (function () {
         );
         undoStarted = true;
 
-        buildValueIndikatorManual(comp, data, durAnim, prefix, suffix, numDecimals, params.font);
+        buildValueIndikatorMulti(comp, seriesList, durAnim, prefix, suffix, numDecimals, params.font);
         if (prevIndPos && layerExists(comp, "Value_Indikator")) {
           try {
             comp.layer("Value_Indikator").property("Transform").property("Position").setValue(prevIndPos);
@@ -4854,17 +5395,18 @@ $.global.CSVTableVisualizer = (function () {
           });
         }
 
-        var effectiveCol =
+        var effectiveCols =
           params.csvPath || params.csvContent
-            ? params.valueColIndex
-            : (meta.valueColIndex !== undefined ? meta.valueColIndex : params.valueColIndex);
+            ? (params.valueColIndices || params.valueColIndex)
+            : (meta.valueColIndices || (meta.valueColIndex !== undefined ? meta.valueColIndex : params.valueColIndex));
         var effectiveMaxRows =
           params.csvPath || params.csvContent
             ? params.maxRows
             : (meta.maxRows !== undefined ? meta.maxRows : params.maxRows);
 
-        var parsed = parseCSV(rawText, effectiveCol, effectiveMaxRows);
+        var parsed = parseCSVMulti(rawText, effectiveCols, effectiveMaxRows);
         var data = parsed.data;
+        var seriesList = parsed.series;
         if (data.length < 2) {
           return stringifyJSON({
             ok: false,
@@ -4893,7 +5435,7 @@ $.global.CSVTableVisualizer = (function () {
           ? NaN
           : parseNumericString(params.maxY);
 
-        var bounds = getChartBounds(data, manualMin, manualMax);
+        var bounds = getChartBoundsMulti(seriesList, manualMin, manualMax);
 
         // Snapshot existing modes, visibility, tracking, indicator position, and custom fonts BEFORE rebuild
         var prevVis = readChartVisibility(comp);
@@ -4944,9 +5486,17 @@ $.global.CSVTableVisualizer = (function () {
 
         var m = getLayoutMetrics(comp);
         var slotW = m.chartW / (data.length - 1);
-        var defaultBarW = Math.max(2, slotW * 0.4);
+        var defaultBarW = seriesList.length > 1
+          ? Math.max(2, (slotW * 0.72) / seriesList.length)
+          : Math.max(2, slotW * 0.4);
 
         var ctrlLayer = getOrCreateControlLayer(comp, defaultBarW);
+        if (seriesList.length > 1) {
+          ensureSeriesColorEffects(ctrlLayer, seriesList.length);
+        }
+
+        var seriesNamesUpd = [];
+        for (var snu = 0; snu < seriesList.length; snu++) seriesNamesUpd.push(seriesList[snu].name);
 
         var effectiveMaxX = resolveMaxXLabels(
           params.maxXLabels !== undefined ? params.maxXLabels : meta.maxXLabels
@@ -4962,6 +5512,7 @@ $.global.CSVTableVisualizer = (function () {
 
         addBackground(comp);
         addChartTitle(comp, chartTitle);
+        buildChartLegend(comp, seriesList, prevFonts.title || prevFonts.yLabel);
 
         var rebuiltX = false;
         var rebuiltY = false;
@@ -5018,16 +5569,20 @@ $.global.CSVTableVisualizer = (function () {
         var anyModeExisted = prevVis.hasLine || prevVis.hasBar || prevVis.hasDot;
 
         if (prevVis.hasLine || (!anyModeExisted && (params.mode || "line") === "line")) {
-          buildLineChart(comp, data, durAnim, bounds);
-          if (prevVis.hasLine) {
-            if (layerExists(comp, "Line_Chart")) comp.layer("Line_Chart").enabled = prevVis.lineVisible;
-            if (layerExists(comp, "Line_Fill")) comp.layer("Line_Fill").enabled = prevVis.lineVisible;
+          buildLineChartMulti(comp, seriesList, durAnim, bounds);
+          if (prevVis.hasLine && !prevVis.lineVisible) {
+            for (var li = 1; li <= comp.numLayers; li++) {
+              var ln = comp.layer(li).name;
+              if (ln.indexOf("Line_Chart") === 0 || ln.indexOf("Line_Fill") === 0) {
+                comp.layer(li).enabled = false;
+              }
+            }
           }
           rebuiltModes.push("Line");
         }
 
         if (prevVis.hasBar || (!anyModeExisted && params.mode === "bar")) {
-          buildBarChart(comp, data, durAnim, bounds);
+          buildBarChartMulti(comp, seriesList, durAnim, bounds);
           if (prevVis.hasBar && !prevVis.barVisible) {
             for (var bi = 1; bi <= comp.numLayers; bi++) {
               if (comp.layer(bi).name.indexOf("Bar_") === 0) comp.layer(bi).enabled = false;
@@ -5037,11 +5592,11 @@ $.global.CSVTableVisualizer = (function () {
         }
 
         if (prevVis.hasDot || (!anyModeExisted && params.mode === "dot")) {
-          buildDotChart(comp, data, durAnim, bounds, effectiveMaxX);
+          buildDotChartMulti(comp, seriesList, durAnim, bounds, effectiveMaxX);
           if (prevVis.hasDot && !prevVis.dotVisible) {
             for (var di = 1; di <= comp.numLayers; di++) {
               var dn = comp.layer(di).name;
-              if (dn === "Dot_Cursor" || dn.indexOf("Trail_") === 0) comp.layer(di).enabled = false;
+              if (dn.indexOf("Dot_Cursor") === 0 || dn.indexOf("Trail_") === 0) comp.layer(di).enabled = false;
             }
           }
           rebuiltModes.push("Dot");
@@ -5054,7 +5609,7 @@ $.global.CSVTableVisualizer = (function () {
           if (isNaN(useDec)) useDec = meta.indDecimals !== undefined ? meta.indDecimals : 2;
           useDec = Math.max(0, Math.min(4, useDec));
 
-          buildValueIndikatorManual(comp, data, durAnim, usePrefix, useSuffix, useDec, prevFonts.value);
+          buildValueIndikatorMulti(comp, seriesList, durAnim, usePrefix, useSuffix, useDec, prevFonts.value);
           if (prevIndPos && layerExists(comp, "Value_Indikator")) {
             try {
               comp.layer("Value_Indikator").property("Transform").property("Position").setValue(prevIndPos);
@@ -5137,6 +5692,8 @@ $.global.CSVTableVisualizer = (function () {
         meta.dimSig = dimSig;
         if (effectivePath) meta.csvPath = effectivePath;
         meta.valueColIndex = parsed.valueColIndex;
+        meta.valueColIndices = parsed.valueColIndices;
+        meta.seriesNames = seriesNamesUpd;
         meta.maxRows = effectiveMaxRows !== undefined ? effectiveMaxRows : 0;
         meta.maxXLabels = effectiveMaxX;
         meta.durAnim = durAnim;
