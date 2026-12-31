@@ -20,6 +20,7 @@
     isPluginComp: false,
     trackingActive: false,
     comps: [],
+    pendingDeleteComp: "",
     busy: false,
     isAdjustingControl: false,
     lastSyncTs: 0
@@ -70,15 +71,10 @@
     btnValueIndikator: document.getElementById("btnValueIndikator"),
     trackToggleButtons: document.querySelectorAll(".js-track-toggle"),
 
+    compDock: document.getElementById("compDock"),
+    compDockResizer: document.getElementById("compDockResizer"),
     compCountBadge: document.getElementById("compCountBadge"),
-    compSelect: document.getElementById("compSelect"),
-    btnOpenComp: document.getElementById("btnOpenComp"),
-    btnDeleteComp: document.getElementById("btnDeleteComp"),
-    compNormalBar: document.getElementById("compNormalBar"),
-    compConfirmBar: document.getElementById("compConfirmBar"),
-    confirmText: document.getElementById("confirmText"),
-    btnCancelDelete: document.getElementById("btnCancelDelete"),
-    btnConfirmDelete: document.getElementById("btnConfirmDelete"),
+    compList: document.getElementById("compList"),
 
     // Live Control tab
     ctrlEmptyState: document.getElementById("ctrlEmptyState"),
@@ -650,56 +646,116 @@
     };
   }
 
-  function renderCompsList(comps, preferredName) {
-    state.comps = comps || [];
-    var prevSelected = preferredName || els.compSelect.value;
+  function renderCompsList(comps) {
+    if (comps !== undefined) {
+      state.comps = comps || [];
+    }
+    if (state.pendingDeleteComp && state.comps.indexOf(state.pendingDeleteComp) === -1) {
+      state.pendingDeleteComp = "";
+    }
 
-    els.compSelect.innerHTML = "";
-    hideDeleteConfirm();
+    els.compCountBadge.textContent = state.comps.length + " comp";
+    els.compList.innerHTML = "";
 
     if (state.comps.length === 0) {
-      var emptyOpt = document.createElement("option");
-      emptyOpt.value = "";
-      emptyOpt.textContent = "Belum ada komposisi";
-      els.compSelect.appendChild(emptyOpt);
-      els.compCountBadge.textContent = "0 comp";
-      els.btnOpenComp.disabled = true;
-      els.btnDeleteComp.disabled = true;
+      var emptyDiv = document.createElement("div");
+      emptyDiv.className = "comp-empty";
+      emptyDiv.textContent = "Belum ada komposisi";
+      els.compList.appendChild(emptyDiv);
       return;
     }
 
     state.comps.forEach(function (name) {
-      var opt = document.createElement("option");
-      opt.value = name;
-      opt.textContent = name;
-      els.compSelect.appendChild(opt);
+      var isActive = name === state.activeCompName;
+      var isConfirming = name === state.pendingDeleteComp;
+
+      var row = document.createElement("div");
+      row.className = "comp-item";
+      if (isActive) row.classList.add("is-active");
+      if (isActive && state.trackingActive) row.classList.add("is-tracking");
+      if (isConfirming) row.classList.add("is-confirming");
+      row.setAttribute("role", "option");
+      row.setAttribute("aria-selected", isActive ? "true" : "false");
+
+      var left = document.createElement("div");
+      left.className = "comp-item-left";
+
+      var sym = document.createElement("span");
+      sym.className = "comp-status-sym";
+      sym.setAttribute("aria-hidden", "true");
+      left.appendChild(sym);
+
+      var nameEl = document.createElement("span");
+      nameEl.className = "comp-item-name";
+      nameEl.textContent = isConfirming ? "Hapus '" + name + "'?" : name;
+      nameEl.title = name;
+      left.appendChild(nameEl);
+
+      if (isActive && !isConfirming) {
+        var tag = document.createElement("span");
+        tag.className = "comp-active-tag";
+        tag.textContent = state.trackingActive ? "Track" : "Aktif";
+        left.appendChild(tag);
+      }
+
+      row.appendChild(left);
+
+      if (isConfirming) {
+        var confirmWrap = document.createElement("div");
+        confirmWrap.className = "confirm-actions";
+
+        var btnCancel = document.createElement("button");
+        btnCancel.type = "button";
+        btnCancel.className = "confirm-btn cancel";
+        btnCancel.textContent = "Batal";
+        btnCancel.addEventListener("click", function (e) {
+          e.stopPropagation();
+          state.pendingDeleteComp = "";
+          renderCompsList();
+        });
+
+        var btnYes = document.createElement("button");
+        btnYes.type = "button";
+        btnYes.className = "confirm-btn danger";
+        btnYes.textContent = "Hapus";
+        btnYes.addEventListener("click", function (e) {
+          e.stopPropagation();
+          handleConfirmDelete(name);
+        });
+
+        confirmWrap.appendChild(btnCancel);
+        confirmWrap.appendChild(btnYes);
+        row.appendChild(confirmWrap);
+      } else {
+        var btnDel = document.createElement("button");
+        btnDel.type = "button";
+        btnDel.className = "comp-del-btn";
+        btnDel.title = "Hapus komposisi '" + name + "'";
+        btnDel.setAttribute("aria-label", "Hapus " + name);
+        btnDel.innerHTML =
+          '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
+          '<polyline points="3 6 5 6 21 6"></polyline>' +
+          '<path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>' +
+          '<path d="M10 11v6"></path><path d="M14 11v6"></path>' +
+          '<path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"></path>' +
+          "</svg>";
+        btnDel.addEventListener("click", function (e) {
+          e.stopPropagation();
+          state.pendingDeleteComp = name;
+          renderCompsList();
+        });
+        row.appendChild(btnDel);
+
+        row.addEventListener("click", function () {
+          handleOpenComp(name);
+        });
+      }
+
+      els.compList.appendChild(row);
     });
-
-    if (prevSelected && state.comps.indexOf(prevSelected) !== -1) {
-      els.compSelect.value = prevSelected;
-    } else {
-      els.compSelect.selectedIndex = 0;
-    }
-
-    els.compCountBadge.textContent = state.comps.length + " comp";
-    els.btnOpenComp.disabled = false;
-    els.btnDeleteComp.disabled = false;
   }
 
-  function showDeleteConfirm() {
-    var selected = els.compSelect.value;
-    if (!selected) return;
-    els.confirmText.textContent = "Hapus '" + selected + "'?";
-    els.compNormalBar.classList.add("hidden");
-    els.compConfirmBar.classList.remove("hidden");
-  }
-
-  function hideDeleteConfirm() {
-    els.compConfirmBar.classList.add("hidden");
-    els.compNormalBar.classList.remove("hidden");
-  }
-
-  // ── Core State Sync (Triggered by Mouse Enter / Panel Focus) ──
+  // ── Core State Sync (Triggered ONLY by Mouse Enter / Panel Focus — No Polling) ──
   function applyAppStateSnapshot(res) {
     state.activeCompName = res.activeCompName || "";
     state.activeCompWidth = res.activeCompWidth || 1920;
@@ -708,7 +764,7 @@
 
     updateTrackingUI(res.trackingActive);
     applyControlValuesToUI(res.controls);
-    if (res.comps) renderCompsList(res.comps);
+    renderCompsList(res.comps);
   }
 
   async function syncOnPanelFocus() {
@@ -867,7 +923,6 @@
       controls: res.controls,
       comps: res.comps
     });
-    renderCompsList(res.comps, res.compName);
     setStatus(res.message, "success");
   }
 
@@ -911,14 +966,16 @@
     }
     updateTrackingUI(res.trackingActive);
     if (res.controls) applyControlValuesToUI(res.controls);
+    renderCompsList();
     setStatus(res.message, "success");
   }
 
-  async function handleOpenComp() {
-    var target = els.compSelect.value;
+  async function handleOpenComp(target) {
     if (!target) return;
+    state.pendingDeleteComp = "";
     var res = await callHost("openComp", { compName: target });
     if (!res.ok) {
+      if (res.comps) renderCompsList(res.comps);
       setStatus(res.message || "Gagal membuka komposisi.", "error");
       return;
     }
@@ -927,20 +984,18 @@
     setStatus(res.message, "success");
   }
 
-  async function handleConfirmDelete() {
-    var target = els.compSelect.value;
+  async function handleConfirmDelete(target) {
     if (!target) return;
-
-    hideDeleteConfirm();
+    state.pendingDeleteComp = "";
     setStatus("Menghapus komposisi '" + target + "'...", "working");
 
     var res = await callHost("deleteComp", { compName: target });
     if (!res.ok) {
+      if (res.comps) renderCompsList(res.comps);
       setStatus(res.message || "Gagal menghapus komposisi.", "error");
       return;
     }
-    renderCompsList(res.comps);
-    syncOnPanelFocus();
+    applyAppStateSnapshot(res);
     setStatus(res.message, "success");
   }
 
@@ -1259,12 +1314,8 @@
       btn.addEventListener("click", handleToggleTracking);
     });
 
-    // Composition management
-    els.btnOpenComp.addEventListener("click", handleOpenComp);
-    els.btnDeleteComp.addEventListener("click", showDeleteConfirm);
-    els.btnCancelDelete.addEventListener("click", hideDeleteConfirm);
-    els.btnConfirmDelete.addEventListener("click", handleConfirmDelete);
-    els.compSelect.addEventListener("change", hideDeleteConfirm);
+    // Docked Daftar Komposisi Vertical Resizer
+    bindDockResizer();
 
     // Live Controls (sliders, colors, Track X presets)
     bindLiveControls();
@@ -1299,6 +1350,74 @@
     // Active Comp detection ONLY via mouse enter & panel focus triggers (no polling!)
     document.documentElement.addEventListener("mouseenter", syncOnPanelFocus);
     window.addEventListener("focus", syncOnPanelFocus);
+  }
+
+  // ── Vertical Resizer for Docked Daftar Komposisi Panel ──
+  function bindDockResizer() {
+    var DOCK_STORAGE_KEY = "csvtv_comp_dock_height";
+    var DEFAULT_HEIGHT = 132;
+    var MIN_HEIGHT = 76;
+
+    function getMaxHeight() {
+      return Math.max(150, Math.floor(window.innerHeight * 0.58));
+    }
+
+    function applyDockHeight(h, persist) {
+      var clamped = Math.max(MIN_HEIGHT, Math.min(getMaxHeight(), Math.round(h)));
+      els.compDock.style.height = clamped + "px";
+      if (persist) {
+        try { localStorage.setItem(DOCK_STORAGE_KEY, String(clamped)); } catch (e) {}
+      }
+    }
+
+    // Restore saved height
+    try {
+      var saved = parseInt(localStorage.getItem(DOCK_STORAGE_KEY), 10);
+      if (!isNaN(saved) && saved >= MIN_HEIGHT) {
+        applyDockHeight(saved, false);
+      }
+    } catch (e) {}
+
+    var resizing = false;
+    var startY = 0;
+    var startH = DEFAULT_HEIGHT;
+
+    els.compDockResizer.addEventListener("pointerdown", function (e) {
+      e.preventDefault();
+      resizing = true;
+      startY = e.clientY;
+      startH = els.compDock.getBoundingClientRect().height;
+      els.compDockResizer.classList.add("is-resizing");
+      document.body.style.cursor = "ns-resize";
+      if (els.compDockResizer.setPointerCapture) {
+        try { els.compDockResizer.setPointerCapture(e.pointerId); } catch (err) {}
+      }
+    });
+
+    window.addEventListener("pointermove", function (e) {
+      if (!resizing) return;
+      var delta = startY - e.clientY;
+      applyDockHeight(startH + delta, false);
+    });
+
+    function stopResize() {
+      if (!resizing) return;
+      resizing = false;
+      els.compDockResizer.classList.remove("is-resizing");
+      document.body.style.cursor = "";
+      applyDockHeight(els.compDock.getBoundingClientRect().height, true);
+    }
+
+    window.addEventListener("pointerup", stopResize);
+    window.addEventListener("pointercancel", stopResize);
+
+    els.compDockResizer.addEventListener("dblclick", function () {
+      applyDockHeight(DEFAULT_HEIGHT, true);
+    });
+
+    window.addEventListener("resize", function () {
+      applyDockHeight(els.compDock.getBoundingClientRect().height, false);
+    });
   }
 
   // ── Init ──

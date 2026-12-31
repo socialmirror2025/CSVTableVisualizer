@@ -312,50 +312,6 @@
             </button>
           </div>
         </section>
-
-        <!-- 7. Manajemen Komposisi -->
-        <section class="card">
-          <div class="section-head">
-            <span class="section-label">Manajemen Komposisi</span>
-            <span class="badge subtle" id="compCountBadge">0 comp</span>
-          </div>
-
-          <div class="comp-row" id="compNormalBar">
-            <div class="select-wrap">
-              <select id="compSelect" aria-label="Pilih komposisi">
-                <option value="">Belum ada komposisi</option>
-              </select>
-              <svg class="select-arrow" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <polyline points="6 9 12 15 18 9" />
-              </svg>
-            </div>
-            <button type="button" class="icon-btn" id="btnOpenComp" title="Buka komposisi di viewer" disabled>
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
-                <polyline points="15 3 21 3 21 9" />
-                <line x1="10" y1="14" x2="21" y2="3" />
-              </svg>
-            </button>
-            <button type="button" class="icon-btn danger" id="btnDeleteComp" title="Hapus komposisi" disabled>
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <polyline points="3 6 5 6 21 6" />
-                <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
-                <path d="M10 11v6" />
-                <path d="M14 11v6" />
-                <path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
-              </svg>
-            </button>
-          </div>
-
-          <!-- Inline delete confirmation -->
-          <div class="confirm-bar hidden" id="compConfirmBar">
-            <span class="confirm-text" id="confirmText">Hapus komposisi?</span>
-            <div class="confirm-actions">
-              <button type="button" class="confirm-btn cancel" id="btnCancelDelete">Batal</button>
-              <button type="button" class="confirm-btn danger" id="btnConfirmDelete">Hapus</button>
-            </div>
-          </div>
-        </section>
       </div>
 
       <!-- ==================== TAB 2: LIVE CONTROL ==================== -->
@@ -597,6 +553,22 @@
         </div>
       </div>
     </main>
+
+    <!-- Vertical Resize Handle for Docked Daftar Komposisi Panel -->
+    <div class="dock-resizer" id="compDockResizer" role="separator" aria-orientation="horizontal" title="Tarik untuk mengubah tinggi Daftar Komposisi (klik ganda untuk reset)">
+      <span class="dock-resizer-pill" aria-hidden="true"></span>
+    </div>
+
+    <!-- Dedicated Docked Bottom Panel: Daftar Komposisi (Independent Scroll, Vertically Resizable) -->
+    <section class="comp-dock" id="compDock" aria-label="Daftar Komposisi">
+      <div class="comp-dock-head">
+        <span class="section-label">Daftar Komposisi</span>
+        <span class="badge subtle" id="compCountBadge">0 comp</span>
+      </div>
+      <div class="comp-list" id="compList" role="listbox" aria-label="Daftar Komposisi">
+        <div class="comp-empty">Belum ada komposisi</div>
+      </div>
+    </section>
 
     <!-- Minimalist Status Bar + Quick Undo/Redo -->
     <footer class="statusbar" id="statusBar" data-state="idle">

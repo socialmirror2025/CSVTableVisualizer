@@ -219,6 +219,7 @@ body {
 /* ── Scrollable Body & Panes ── */
 .content {
   flex: 1;
+  min-height: 120px;
   overflow-y: auto;
   overflow-x: hidden;
   padding: 11px 14px 14px;
@@ -1317,11 +1318,212 @@ input[type="range"].slider-range:disabled {
   cursor: not-allowed;
 }
 
-/* ── Composition Management ── */
-.comp-row {
+/* ── Docked Bottom Panel: Daftar Komposisi (Vertically Resizable) ── */
+.dock-resizer {
+  height: 9px;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
-  gap: 6px;
+  justify-content: center;
+  cursor: ns-resize;
+  background: var(--bg-app);
+  border-top: 1px solid var(--border-subtle);
+  transition: background 140ms var(--ease);
+}
+
+.dock-resizer:hover,
+.dock-resizer.is-resizing {
+  background: rgba(56, 189, 248, 0.06);
+}
+
+.dock-resizer-pill {
+  width: 30px;
+  height: 3px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.14);
+  transition: background 140ms var(--ease), width 140ms var(--ease);
+}
+
+.dock-resizer:hover .dock-resizer-pill,
+.dock-resizer.is-resizing .dock-resizer-pill {
+  width: 44px;
+  background: var(--accent);
+}
+
+.comp-dock {
+  flex-shrink: 0;
+  height: 132px;
+  min-height: 76px;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-surface);
+  overflow: hidden;
+}
+
+.comp-dock-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 14px 6px;
+  border-bottom: 1px solid var(--border-subtle);
+  flex-shrink: 0;
+}
+
+.comp-list {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 5px 8px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.comp-list::-webkit-scrollbar {
+  width: 4px;
+}
+
+.comp-list::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.comp-list::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 4px;
+}
+
+.comp-list::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.comp-empty {
+  height: 100%;
+  min-height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.comp-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 30px;
+  padding: 4px 7px 4px 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: background 130ms var(--ease), border-color 130ms var(--ease), color 130ms var(--ease);
+}
+
+.comp-item:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.comp-item.is-active {
+  background: var(--success-soft);
+  border-color: var(--success-border);
+  color: var(--text-primary);
+}
+
+.comp-item.is-active.is-tracking {
+  background: var(--warning-soft);
+  border-color: var(--warning-border);
+}
+
+.comp-item.is-confirming {
+  background: var(--danger-soft);
+  border-color: var(--danger-border);
+  cursor: default;
+}
+
+.comp-item-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.comp-status-sym {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.22);
+  background: transparent;
+  flex-shrink: 0;
+  transition: all 150ms var(--ease);
+}
+
+.comp-item.is-active .comp-status-sym {
+  border-color: var(--success);
+  background: var(--success);
+  box-shadow: 0 0 7px rgba(52, 211, 153, 0.7);
+}
+
+.comp-item.is-active.is-tracking .comp-status-sym {
+  border-color: var(--warning);
+  background: var(--warning);
+  box-shadow: 0 0 7px rgba(251, 191, 36, 0.7);
+}
+
+.comp-item-name {
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.comp-active-tag {
+  font-size: 9px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  padding: 1px 5px;
+  border-radius: 4px;
+  color: var(--success);
+  background: rgba(52, 211, 153, 0.14);
+  flex-shrink: 0;
+}
+
+.comp-item.is-active.is-tracking .comp-active-tag {
+  color: var(--warning);
+  background: rgba(251, 191, 36, 0.16);
+}
+
+.comp-del-btn {
+  appearance: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  opacity: 0.65;
+  transition: all 130ms var(--ease);
+}
+
+.comp-item:hover .comp-del-btn,
+.comp-item.is-active .comp-del-btn {
+  opacity: 1;
+}
+
+.comp-del-btn:hover {
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-color: var(--danger-border);
 }
 
 .select-wrap {
@@ -1345,45 +1547,26 @@ input[type="range"].slider-range:disabled {
   pointer-events: none;
 }
 
-.confirm-bar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 5px 8px;
-  border-radius: var(--radius-sm);
-  background: var(--danger-soft);
-  border: 1px solid var(--danger-border);
-}
-
-.confirm-text {
-  font-size: 11px;
-  color: #fecaca;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 .confirm-actions {
   display: flex;
-  gap: 5px;
+  gap: 4px;
   flex-shrink: 0;
 }
 
 .confirm-btn {
   appearance: none;
-  height: 24px;
-  padding: 0 9px;
+  height: 21px;
+  padding: 0 7px;
   border-radius: 4px;
   border: none;
   font-family: inherit;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 500;
   cursor: pointer;
 }
 
 .confirm-btn.cancel {
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.09);
   color: var(--text-primary);
 }
 

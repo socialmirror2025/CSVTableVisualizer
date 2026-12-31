@@ -2051,7 +2051,11 @@ $.global.CSVTableVisualizer = (function () {
         var targetName = trimStr(params.compName);
         var comp = findCompByName(targetName);
         if (!comp) {
-          return stringifyJSON({ ok: false, message: "Komposisi tidak ditemukan." });
+          return stringifyJSON({
+            ok: false,
+            message: "Komposisi tidak ditemukan.",
+            comps: getVisualizerComps()
+          });
         }
         comp.openInViewer();
         return stringifyJSON({
@@ -2063,6 +2067,7 @@ $.global.CSVTableVisualizer = (function () {
           trackingActive: layerExists(comp, "Chart_Mover"),
           hasLineChart: layerExists(comp, "Line_Chart"),
           controls: readControlValues(comp),
+          comps: getVisualizerComps(),
           message: "Membuka komposisi '" + comp.name + "'."
         });
       } catch (e) {
@@ -2105,10 +2110,21 @@ $.global.CSVTableVisualizer = (function () {
         undoStarted = false;
 
         var comps = getVisualizerComps();
+        var actC = app.project ? app.project.activeItem : null;
+        var isComp = actC && actC instanceof CompItem;
+        var isPluginComp = isComp ? layerExists(actC, "Control") : false;
+
         if (deleted) {
           return stringifyJSON({
             ok: true,
             message: "Komposisi '" + targetName + "' berhasil dihapus.",
+            activeCompName: isComp ? actC.name : "",
+            activeCompWidth: isComp ? actC.width : 1920,
+            activeCompHeight: isComp ? actC.height : 1080,
+            isPluginComp: isPluginComp,
+            trackingActive: isComp ? layerExists(actC, "Chart_Mover") : false,
+            hasLineChart: isComp ? layerExists(actC, "Line_Chart") : false,
+            controls: isPluginComp ? readControlValues(actC) : null,
             comps: comps
           });
         }
