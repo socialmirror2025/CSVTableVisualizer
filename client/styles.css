@@ -1502,6 +1502,10 @@ input[type="range"].slider-range:disabled {
   gap: 8px;
 }
 
+.color-tile.span-2 {
+  grid-column: 1 / -1;
+}
+
 .color-tile.compact .color-swatch {
   width: 19px;
   height: 19px;

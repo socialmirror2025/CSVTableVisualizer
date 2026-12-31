@@ -262,6 +262,7 @@
     { key: "barColor", effect: "Bar color", input: "ctrlBarColor", swatch: "swatchBarColor", hex: "hexBarColor" },
     { key: "dotColor", effect: "Dot color", input: "ctrlDotColor", swatch: "swatchDotColor", hex: "hexDotColor" },
     { key: "bgColor", effect: "Background color", input: "ctrlBgColor", swatch: "swatchBgColor", hex: "hexBgColor" },
+    { key: "textColor", effect: "Text color", input: "ctrlTextColor", swatch: "swatchTextColor", hex: "hexTextColor" },
     { key: "series2Color", effect: "Series 2 Color", input: "ctrlSeries2Color", swatch: "swatchSeries2Color", hex: "hexSeries2Color" },
     { key: "series3Color", effect: "Series 3 Color", input: "ctrlSeries3Color", swatch: "swatchSeries3Color", hex: "hexSeries3Color" },
     { key: "series4Color", effect: "Series 4 Color", input: "ctrlSeries4Color", swatch: "swatchSeries4Color", hex: "hexSeries4Color" },

@@ -1920,6 +1920,45 @@ $.global.CSVTableVisualizer = (function () {
     }
   }
 
+  function ensureTextColorEffect(ctrlLayer) {
+    var fxCol = getEffectSafe(ctrlLayer, "Text color");
+    if (!fxCol) {
+      fxCol = ctrlLayer.property("Effects").addProperty("ADBE Color Control");
+      fxCol.name = "Text color";
+      try { fxCol.property("Color").setValue(hex(255, 255, 255)); } catch (e) {}
+    }
+    return fxCol;
+  }
+
+  function applyTextColorEffect(txtLayer) {
+    if (!txtLayer) return;
+    try {
+      var fx = getEffectSafe(txtLayer, "Text Color Fill");
+      if (!fx) {
+        fx = txtLayer.property("Effects").addProperty("ADBE Fill");
+        fx.name = "Text Color Fill";
+      }
+      fx.property("Color").expression =
+        "try { thisComp.layer('Control').effect('Text color')('Color'); } catch(e) { [1, 1, 1, 1]; }";
+    } catch (e) {}
+  }
+
+  function ensureTextColorLinked(comp) {
+    if (!comp) return;
+    for (var i = 1; i <= comp.numLayers; i++) {
+      var lyr = comp.layer(i);
+      var n = lyr.name;
+      if (
+        n === "Chart_Title" ||
+        (n.indexOf("XLabel_") === 0 && n !== "XLabel_Group_Marker") ||
+        n.indexOf("YLabel_") === 0 ||
+        n.indexOf("Legend_Label_") === 0
+      ) {
+        applyTextColorEffect(lyr);
+      }
+    }
+  }
+
   function ensureGridStyleEffects(ctrlLayer) {
     var fxCol = getEffectSafe(ctrlLayer, "Grid Color");
     if (!fxCol) {
@@ -2193,7 +2232,8 @@ $.global.CSVTableVisualizer = (function () {
       lineColor: readColor("Line color", "#40c4ff"),
       barColor: readColor("Bar color", "#64ff64"),
       dotColor: readColor("Dot color", "#ff6464"),
-      bgColor: readColor("Background color", "#14141f")
+      bgColor: readColor("Background color", "#14141f"),
+      textColor: readColor("Text color", "#ffffff")
     };
   }
 
@@ -2208,6 +2248,7 @@ $.global.CSVTableVisualizer = (function () {
       ensureLineFillEffects(ctrlLayer);
       ensureCalloutEffects(ctrlLayer);
       ensureGridStyleEffects(ctrlLayer);
+      ensureTextColorEffect(ctrlLayer);
       ensureMarginSliders(ctrlLayer, comp);
       ensureIndicatorEffects(ctrlLayer);
     } else {
@@ -2245,6 +2286,7 @@ $.global.CSVTableVisualizer = (function () {
       ensureLineFillEffects(ctrlLayer);
       ensureCalloutEffects(ctrlLayer);
       ensureGridStyleEffects(ctrlLayer);
+      ensureTextColorEffect(ctrlLayer);
 
       var fxYTrackX = ctrlLayer.property("Effects").addProperty("ADBE Slider Control");
       fxYTrackX.name = "Y Label Track X";
@@ -2321,6 +2363,7 @@ $.global.CSVTableVisualizer = (function () {
         "} catch(e) { value; }";
       txtLayer.property("Transform").property("Scale").expression =
         "var s = thisComp.layer('Control').effect('Y Label Size')('Slider');\n[s, s];";
+      applyTextColorEffect(txtLayer);
     }
   }
 
@@ -2380,6 +2423,7 @@ $.global.CSVTableVisualizer = (function () {
         "} catch(e) { value; }";
       txtLayer.property("Transform").property("Scale").expression =
         "var s = thisComp.layer('Control').effect('X Label Size')('Slider');\n[s, s];";
+      applyTextColorEffect(txtLayer);
     }
   }
 
@@ -3246,6 +3290,7 @@ $.global.CSVTableVisualizer = (function () {
         rect ? rect.left : 0,
         rect ? (rect.top + rect.height / 2) : -6
       ]);
+      applyTextColorEffect(txtLyr);
 
       labelLayers.push(txtLyr);
       var wItem = swatchW + swatchGap + textW;
@@ -3933,6 +3978,7 @@ $.global.CSVTableVisualizer = (function () {
       tp.text = titleText;
       existingLayer.property("Source Text").setValue(tp);
       existingLayer.property("Transform").property("Position").setValue([comp.width / 2, 70]);
+      applyTextColorEffect(existingLayer);
       return;
     }
     var titleLayer = comp.layers.addText(titleText);
@@ -3945,6 +3991,7 @@ $.global.CSVTableVisualizer = (function () {
     tp2.justification = ParagraphJustification.CENTER_JUSTIFY;
     titleLayer.property("Source Text").setValue(tp2);
     titleLayer.property("Transform").property("Position").setValue([comp.width / 2, 70]);
+    applyTextColorEffect(titleLayer);
   }
 
   function addBackground(comp) {
@@ -4405,6 +4452,8 @@ $.global.CSVTableVisualizer = (function () {
         ) {
           ensureGridStyleEffects(ctrl);
           fx = getEffectSafe(ctrl, effectName);
+        } else if (!fx && effectName === "Text color") {
+          fx = ensureTextColorEffect(ctrl);
         } else if (!fx && /^Series ([2-6]) Color$/.test(effectName)) {
           var sMatch = /^Series ([2-6]) Color$/.exec(effectName);
           ensureSeriesColorEffects(ctrl, parseInt(sMatch[1], 10));
@@ -4491,6 +4540,10 @@ $.global.CSVTableVisualizer = (function () {
               }
             }
           }
+        }
+
+        if (effectName === "Text color") {
+          ensureTextColorLinked(actC);
         }
 
         // Ensure older comps' Grid_Lines (or legacy Grid_Line/Baseline layers) inherit Grid Style expressions seamlessly
@@ -5212,6 +5265,7 @@ $.global.CSVTableVisualizer = (function () {
           msg = "Dot Chart" + seriesTag + " berhasil ditambahkan ke '" + compName + "'.";
         }
 
+        ensureTextColorLinked(comp);
         addBackground(comp);
         organizeLayers(comp);
 
@@ -5704,6 +5758,7 @@ $.global.CSVTableVisualizer = (function () {
 
         refreshExistingCallouts(comp, data, bounds, durAnim, meta);
 
+        ensureTextColorLinked(comp);
         addBackground(comp);
         organizeLayers(comp);
 
