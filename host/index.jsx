@@ -9,6 +9,14 @@ $.global.CSVTableVisualizer = (function () {
   var HARD_MAX_ROWS = 1000;
   var AUTO_SKIP_THRESHOLD = 24;
   var MAX_AUTO_X_LABELS = 12;
+  var DEFAULT_FONT = "RobotoMono-Regular";
+
+  function applyDefaultFontSafe(textDoc, preferredFont) {
+    if (!textDoc) return;
+    var targetFont = trimStr(preferredFont) || DEFAULT_FONT;
+    if (!targetFont) return;
+    try { textDoc.font = targetFont; } catch (e) {}
+  }
 
   // ── ES3 STRING & JSON UTILITIES ──
   function trimStr(str) {
@@ -1102,7 +1110,8 @@ $.global.CSVTableVisualizer = (function () {
           }
         }
       }
-      if (refFont) tp.font = refFont;
+      if (refFont) applyDefaultFontSafe(tp, refFont);
+      else applyDefaultFontSafe(tp);
     } catch (eFont) {}
 
     txtLyr.property("Source Text").setValue(tp);
@@ -1522,7 +1531,7 @@ $.global.CSVTableVisualizer = (function () {
     if (!fxOp) {
       fxOp = ctrlLayer.property("Effects").addProperty("ADBE Slider Control");
       fxOp.name = "Line Fill Opacity";
-      fxOp.property("Slider").setValue(45);
+      fxOp.property("Slider").setValue(22);
     }
 
     var fxCol = getEffectSafe(ctrlLayer, "Line Fill Color");
@@ -1553,7 +1562,7 @@ $.global.CSVTableVisualizer = (function () {
 
   function ensureIndicatorEffects(ctrlLayer) {
     var sliders = [
-      { name: "Indicator Size", val: 100 },
+      { name: "Indicator Size", val: 112 },
       { name: "Indicator Radius", val: 8 },
       { name: "Indicator BG Opacity", val: 90 },
       { name: "Indicator Align", val: 1 } // 0 = left, 1 = center, 2 = right
@@ -1585,7 +1594,7 @@ $.global.CSVTableVisualizer = (function () {
     if (!bgCol) {
       bgCol = ctrlLayer.property("Effects").addProperty("ADBE Color Control");
       bgCol.name = "Indicator BG Color";
-      try { bgCol.property("Color").setValue(hex(10, 29, 38)); } catch (e) {}
+      try { bgCol.property("Color").setValue(hex(6, 76, 116)); } catch (e) {}
     }
   }
 
@@ -1669,17 +1678,17 @@ $.global.CSVTableVisualizer = (function () {
       lowColor: readColor("Low Color", "#f87171"),
       hasLineFill: layerExists(comp, "Line_Fill"),
       lineFillVisible: readCheckbox("Line Fill", true),
-      lineFillOpacity: readSlider("Line Fill Opacity", 45),
+      lineFillOpacity: readSlider("Line Fill Opacity", 22),
       lineFillColor: readColor("Line Fill Color", readColor("Line color", "#40c4ff")),
       hasIndicator: layerExists(comp, "Value_Indikator"),
       indicatorVisible: layerExists(comp, "Value_Indikator") ? !!comp.layer("Value_Indikator").enabled : false,
       indicatorAlign: Math.round(readSlider("Indicator Align", 1)),
       indicatorFixedBG: readCheckbox("Indicator Fixed BG", true),
-      indicatorSize: readSlider("Indicator Size", 100),
+      indicatorSize: readSlider("Indicator Size", 112),
       indicatorRadius: readSlider("Indicator Radius", 8),
       indicatorBgOpacity: readSlider("Indicator BG Opacity", 90),
       indicatorTextColor: readColor("Indicator Text Color", "#ffffff"),
-      indicatorBgColor: readColor("Indicator BG Color", "#0a1d26"),
+      indicatorBgColor: readColor("Indicator BG Color", "#064c74"),
       lineColor: readColor("Line color", "#40c4ff"),
       barColor: readColor("Bar color", "#64ff64"),
       dotColor: readColor("Dot color", "#ff6464"),
@@ -1783,6 +1792,7 @@ $.global.CSVTableVisualizer = (function () {
 
       var tp = txtLayer.property("Source Text").value;
       tp.resetCharStyle();
+      applyDefaultFontSafe(tp);
       tp.fontSize = 16;
       tp.fillColor = [0.6, 0.6, 0.6];
       tp.justification = ParagraphJustification.RIGHT_JUSTIFY;
@@ -1833,6 +1843,7 @@ $.global.CSVTableVisualizer = (function () {
       txtLayer.name = "XLabel_" + i + "_" + data[i].tanggal;
       var tp = txtLayer.property("Source Text").value;
       tp.resetCharStyle();
+      applyDefaultFontSafe(tp);
       tp.fontSize = 14;
       tp.fillColor = [0.7, 0.7, 0.7];
 
@@ -2195,6 +2206,7 @@ $.global.CSVTableVisualizer = (function () {
       lblLyr.name = labelName;
       var tp = lblLyr.property("Source Text").value;
       tp.resetCharStyle();
+      applyDefaultFontSafe(tp);
       tp.fontSize = 13;
       tp.fillColor = [1, 1, 1];
       tp.justification = ParagraphJustification.RIGHT_JUSTIFY;
@@ -2812,9 +2824,7 @@ $.global.CSVTableVisualizer = (function () {
     var tagTextProp = tagLayer.property("Source Text");
     var tagTextVal = tagTextProp.value;
     tagTextVal.resetCharStyle();
-    if (activeFont) {
-      try { tagTextVal.font = activeFont; } catch (eIndFont) {}
-    }
+    applyDefaultFontSafe(tagTextVal, activeFont);
     tagTextVal.fontSize = 24;
     tagTextVal.fillColor = [1, 1, 1];
     tagTextVal.justification = justif;
@@ -2919,6 +2929,7 @@ $.global.CSVTableVisualizer = (function () {
     titleLayer.name = "Chart_Title";
     var tp2 = titleLayer.property("Source Text").value;
     tp2.resetCharStyle();
+    applyDefaultFontSafe(tp2);
     tp2.fontSize = 32;
     tp2.fillColor = [1, 1, 1];
     tp2.justification = ParagraphJustification.CENTER_JUSTIFY;
