@@ -196,25 +196,41 @@
 
   // Control descriptor mappings (100% of Control layer effects)
   var SLIDER_MAP = [
-    { key: "lineSize", effect: "Line chart size", rng: "rngLineSize", num: "numLineSize" },
-    { key: "barSize", effect: "Bar size", rng: "rngBarSize", num: "numBarSize" },
-    { key: "dotCursorSize", effect: "Dot cursor size", rng: "rngDotCursor", num: "numDotCursor" },
-    { key: "dotTrailSize", effect: "Dot trail size", rng: "rngDotTrail", num: "numDotTrail" },
-    { key: "xLabelSize", effect: "X Label Size", rng: "rngXLabel", num: "numXLabel" },
-    { key: "yLabelSize", effect: "Y Label Size", rng: "rngYLabel", num: "numYLabel" },
-    { key: "marginLeft", effect: "Margin Left", rng: "rngMarginLeft", num: "numMarginLeft" },
-    { key: "marginRight", effect: "Margin Right", rng: "rngMarginRight", num: "numMarginRight" },
-    { key: "marginTop", effect: "Margin Top", rng: "rngMarginTop", num: "numMarginTop" },
-    { key: "marginBottom", effect: "Margin Bottom", rng: "rngMarginBottom", num: "numMarginBottom" },
-    { key: "yLabelTrackX", effect: "Y Label Track X", rng: "rngYTrackX", num: "numYTrackX" },
-    { key: "trackingHLineSize", effect: "Tracking H-Line Size", rng: "rngHLineSize", num: "numHLineSize" },
-    { key: "highLowSize", effect: "High-Low Size", rng: "rngHLSize", num: "numHLSize" },
-    { key: "lineFillOpacity", effect: "Line Fill Opacity", rng: "rngLineFillOpacity", num: "numLineFillOpacity" },
-    { key: "calloutLabelSize", effect: "Callout Label Size", rng: "rngCalloutSize", num: "numCalloutSize" },
-    { key: "indicatorSize", effect: "Indicator Size", rng: "rngIndSize", num: "numIndSize" },
-    { key: "indicatorRadius", effect: "Indicator Radius", rng: "rngIndRadius", num: "numIndRadius" },
-    { key: "indicatorBgOpacity", effect: "Indicator BG Opacity", rng: "rngIndOpacity", num: "numIndOpacity" }
+    { key: "lineSize", effect: "Line chart size", rng: "rngLineSize", num: "numLineSize", defaultVal: 3 },
+    { key: "barSize", effect: "Bar size", rng: "rngBarSize", num: "numBarSize", defaultVal: 24 },
+    { key: "dotCursorSize", effect: "Dot cursor size", rng: "rngDotCursor", num: "numDotCursor", defaultVal: 20 },
+    { key: "dotTrailSize", effect: "Dot trail size", rng: "rngDotTrail", num: "numDotTrail", defaultVal: 14 },
+    { key: "xLabelSize", effect: "X Label Size", rng: "rngXLabel", num: "numXLabel", defaultVal: 100 },
+    { key: "yLabelSize", effect: "Y Label Size", rng: "rngYLabel", num: "numYLabel", defaultVal: 100 },
+    { key: "marginLeft", effect: "Margin Left", rng: "rngMarginLeft", num: "numMarginLeft", defaultVal: 120 },
+    { key: "marginRight", effect: "Margin Right", rng: "rngMarginRight", num: "numMarginRight", defaultVal: 120 },
+    { key: "marginTop", effect: "Margin Top", rng: "rngMarginTop", num: "numMarginTop", defaultVal: 120 },
+    { key: "marginBottom", effect: "Margin Bottom", rng: "rngMarginBottom", num: "numMarginBottom", defaultVal: 120 },
+    { key: "yLabelTrackX", effect: "Y Label Track X", rng: "rngYTrackX", num: "numYTrackX", defaultVal: 864 },
+    { key: "trackingHLineSize", effect: "Tracking H-Line Size", rng: "rngHLineSize", num: "numHLineSize", defaultVal: 1.5 },
+    { key: "highLowSize", effect: "High-Low Size", rng: "rngHLSize", num: "numHLSize", defaultVal: 1.5 },
+    { key: "lineFillOpacity", effect: "Line Fill Opacity", rng: "rngLineFillOpacity", num: "numLineFillOpacity", defaultVal: 22 },
+    { key: "calloutLabelSize", effect: "Callout Label Size", rng: "rngCalloutSize", num: "numCalloutSize", defaultVal: 100 },
+    { key: "indicatorSize", effect: "Indicator Size", rng: "rngIndSize", num: "numIndSize", defaultVal: 112 },
+    { key: "indicatorRadius", effect: "Indicator Radius", rng: "rngIndRadius", num: "numIndRadius", defaultVal: 8 },
+    { key: "indicatorBgOpacity", effect: "Indicator BG Opacity", rng: "rngIndOpacity", num: "numIndOpacity", defaultVal: 90 }
   ];
+
+  function getSliderDefaultValue(item) {
+    if (!item) return 0;
+    var compW = state.activeCompWidth || 1920;
+    var compH = state.activeCompHeight || 1080;
+    if (item.key === "marginLeft" || item.key === "marginRight") {
+      return Math.min(120, Math.max(64, Math.round(compW * 0.115)));
+    }
+    if (item.key === "marginTop" || item.key === "marginBottom") {
+      return Math.min(120, Math.max(72, Math.round(compH * 0.115)));
+    }
+    if (item.key === "yLabelTrackX") {
+      return state.trackingActive ? 764 : Math.round(compW * 0.45);
+    }
+    return item.defaultVal !== undefined ? item.defaultVal : 0;
+  }
 
   var COLOR_MAP = [
     { key: "lineColor", effect: "Line color", input: "ctrlLineColor", swatch: "swatchLineColor", hex: "hexLineColor" },
@@ -2128,23 +2144,71 @@
       if (!rng || !num) return;
 
       updateSliderVisualFill(rng);
+      if (!rng.title) rng.title = "Ctrl+Click untuk reset ke default";
 
-      // Slider: UI-only during drag (zero AE lag), commit once on mouse release / Enter / blur
-      rng.addEventListener("pointerdown", function () {
+      var ctrlResetActive = false;
+      var ctrlResetTimer = null;
+
+      function resetSliderToDefault(e) {
+        if (rng.disabled || num.disabled) return;
+        e.preventDefault();
+        e.stopPropagation();
+        ctrlResetActive = true;
+        if (ctrlResetTimer) clearTimeout(ctrlResetTimer);
+        state.isAdjustingControl = false;
+
+        var defVal = getSliderDefaultValue(item);
+        var minAttr = parseFloat(rng.min);
+        var maxAttr = parseFloat(rng.max);
+        if (!isNaN(minAttr) && defVal < minAttr) defVal = minAttr;
+        if (!isNaN(maxAttr) && defVal > maxAttr) defVal = maxAttr;
+
+        rng.value = String(defVal);
+        num.value = String(defVal);
+        num.dataset.lastValid = String(defVal);
+        updateSliderVisualFill(rng);
+        commitControlValue(item.effect, "slider", defVal);
+        setStatus("Reset " + item.effect + " ke default (" + defVal + ").", "idle");
+
+        ctrlResetTimer = setTimeout(function () {
+          ctrlResetActive = false;
+          ctrlResetTimer = null;
+        }, 400);
+      }
+
+      // Slider: Ctrl+Click resets to default; normal drag is UI-only and commits on release / Enter / blur
+      rng.addEventListener("pointerdown", function (e) {
+        if (e.ctrlKey || e.metaKey) {
+          resetSliderToDefault(e);
+          return;
+        }
+        ctrlResetActive = false;
         state.isAdjustingControl = true;
       });
 
+      rng.addEventListener("mousedown", function (e) {
+        if (e.ctrlKey || e.metaKey) {
+          e.preventDefault();
+        }
+      });
+
       rng.addEventListener("input", function () {
+        if (ctrlResetActive) return;
         num.value = rng.value;
         updateSliderVisualFill(rng);
       });
 
       rng.addEventListener("pointerup", function () {
+        if (ctrlResetActive) {
+          ctrlResetActive = false;
+          return;
+        }
         state.isAdjustingControl = false;
         commitControlValue(item.effect, "slider", parseFloat(rng.value));
       });
 
       rng.addEventListener("change", function () {
+        if (ctrlResetActive) return;
         state.isAdjustingControl = false;
         num.value = rng.value;
         updateSliderVisualFill(rng);
@@ -2161,12 +2225,25 @@
       });
 
       rng.addEventListener("blur", function () {
+        if (ctrlResetActive) return;
         state.isAdjustingControl = false;
         commitControlValue(item.effect, "slider", parseFloat(rng.value));
       });
 
-      // Numeric input: supports AE math expressions (e.g. 100/2, 16+4), commits on Enter or blur
+      // Numeric input: Ctrl+Click resets to default; supports AE math expressions (e.g. 100/2, 16+4), commits on Enter or blur
       num.dataset.lastValid = num.value;
+
+      num.addEventListener("pointerdown", function (e) {
+        if (e.ctrlKey || e.metaKey) {
+          resetSliderToDefault(e);
+        }
+      });
+
+      num.addEventListener("mousedown", function (e) {
+        if (e.ctrlKey || e.metaKey) {
+          e.preventDefault();
+        }
+      });
 
       num.addEventListener("focus", function () {
         state.isAdjustingControl = true;
