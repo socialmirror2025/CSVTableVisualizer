@@ -1601,8 +1601,8 @@ $.global.CSVTableVisualizer = (function () {
 
     return {
       lineSize: readSlider("Line chart size", 3),
-      dotCursorSize: readSlider("Dot cursor size", 16),
-      dotTrailSize: readSlider("Dot trail size", 6),
+      dotCursorSize: readSlider("Dot cursor size", 20),
+      dotTrailSize: readSlider("Dot trail size", 14),
       barSize: readSlider("Bar size", 24),
       xLabelSize: readSlider("X Label Size", 100),
       yLabelSize: readSlider("Y Label Size", 100),
@@ -1658,11 +1658,11 @@ $.global.CSVTableVisualizer = (function () {
 
       var fxDotCurSize = ctrlLayer.property("Effects").addProperty("ADBE Slider Control");
       fxDotCurSize.name = "Dot cursor size";
-      fxDotCurSize.property("Slider").setValue(16);
+      fxDotCurSize.property("Slider").setValue(20);
 
       var fxDotTrailSize = ctrlLayer.property("Effects").addProperty("ADBE Slider Control");
       fxDotTrailSize.name = "Dot trail size";
-      fxDotTrailSize.property("Slider").setValue(6);
+      fxDotTrailSize.property("Slider").setValue(14);
 
       var fxBarSize = ctrlLayer.property("Effects").addProperty("ADBE Slider Control");
       fxBarSize.name = "Bar size";
@@ -2252,14 +2252,21 @@ $.global.CSVTableVisualizer = (function () {
     }
   }
 
+  // Unified single ShapeLayer ("Bar_Chart") containing all animated bars + 1 shared Fill
   function buildBarChart(comp, data, duration, bounds) {
     removeLayersWithPrefix(comp, "Bar_");
 
     var m = getLayoutMetrics(comp);
-    var slotW = m.chartW / (data.length - 1);
+    var slotW = m.chartW / Math.max(1, data.length - 1);
     var barW = Math.max(2, slotW * 0.4);
     var growDuration = Math.min(0.5, duration * 0.2);
     var maxDelay = Math.max(0, duration - growDuration);
+
+    var shapeLayer = comp.layers.addShape();
+    shapeLayer.name = "Bar_Chart";
+    shapeLayer.property("Transform").property("Position").setValue([m.anchorX, m.anchorY]);
+
+    var contents = shapeLayer.property("Contents");
 
     for (var i = 0; i < data.length; i++) {
       try {
@@ -2267,15 +2274,11 @@ $.global.CSVTableVisualizer = (function () {
         var ratio = (data[i].nilai - bounds.min) / bounds.range;
         var clampedRatio = Math.max(0, Math.min(1, ratio));
         var barH = Math.max(4, clampedRatio * m.chartH);
+        var xLocal = (m.xStartAbs + frac * m.chartW) - m.anchorX;
+        var yLocal = m.yBaseAbs - m.anchorY;
 
-        var xAbs = m.xStartAbs + frac * m.chartW;
-
-        var shapeLayer = comp.layers.addShape();
-        shapeLayer.name = "Bar_" + i + "_" + data[i].tanggal;
-
-        var contents = shapeLayer.property("Contents");
         var grp = contents.addProperty("ADBE Vector Group");
-        grp.name = "Bar_Group";
+        grp.name = "Bar_" + i + "_" + data[i].tanggal;
         var grpContent = grp.property("Contents");
 
         var rectProp = grpContent.addProperty("ADBE Vector Shape - Rect");
@@ -2300,20 +2303,16 @@ $.global.CSVTableVisualizer = (function () {
           "    [0, -(_bh / 2)];\n" +
           "} catch(e) { value; }";
 
-        var fill = grpContent.addProperty("ADBE Vector Graphic - Fill");
-        fill.property("Color").expression =
-          "thisComp.layer('Control').effect('Bar color')('Color');";
-
-        var layerTransform = shapeLayer.property("Transform");
-        layerTransform.property("Anchor Point").setValue([0, 0]);
-        layerTransform.property("Position").setValue([xAbs, m.yBaseAbs]);
-        layerTransform.property("Position").expression =
+        var grpTransform = grp.property("Transform");
+        grpTransform.property("Anchor Point").setValue([0, 0]);
+        grpTransform.property("Position").setValue([xLocal, yLocal]);
+        grpTransform.property("Position").expression =
           "try {\n" +
           MARGIN_EXPR_HEADER +
-          "[_cStart + (" + frac.toFixed(6) + ") * _cW, _yBot];\n" +
+          "[_cStart + (" + frac.toFixed(6) + ") * _cW - _ax, _yBot - _ay];\n" +
           "} catch(e) { value; }";
 
-        var scProp = layerTransform.property("Scale");
+        var scProp = grpTransform.property("Scale");
         var delay = (i / Math.max(1, data.length - 1)) * maxDelay;
         var growEnd = delay + growDuration;
 
@@ -2331,6 +2330,13 @@ $.global.CSVTableVisualizer = (function () {
         }
       } catch (e) {}
     }
+
+    // Single shared Fill paints all Bar_* groups above it cleanly
+    var fill = contents.addProperty("ADBE Vector Graphic - Fill");
+    fill.property("Color").expression =
+      "thisComp.layer('Control').effect('Bar color')('Color');";
+
+    collapseShapeLayer(shapeLayer, "Bar_Chart", null, null);
   }
 
   function buildDotChart(comp, data, duration, bounds, maxXLabels) {
