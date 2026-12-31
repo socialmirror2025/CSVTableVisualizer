@@ -210,6 +210,7 @@
     { key: "trackingHLineSize", effect: "Tracking H-Line Size", rng: "rngHLineSize", num: "numHLineSize" },
     { key: "highLowSize", effect: "High-Low Size", rng: "rngHLSize", num: "numHLSize" },
     { key: "lineFillOpacity", effect: "Line Fill Opacity", rng: "rngLineFillOpacity", num: "numLineFillOpacity" },
+    { key: "calloutLabelSize", effect: "Callout Label Size", rng: "rngCalloutSize", num: "numCalloutSize" },
     { key: "indicatorSize", effect: "Indicator Size", rng: "rngIndSize", num: "numIndSize" },
     { key: "indicatorRadius", effect: "Indicator Radius", rng: "rngIndRadius", num: "numIndRadius" },
     { key: "indicatorBgOpacity", effect: "Indicator BG Opacity", rng: "rngIndOpacity", num: "numIndOpacity" }

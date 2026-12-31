@@ -1122,6 +1122,9 @@ $.global.CSVTableVisualizer = (function () {
       tRect.top + tRect.height / 2
     ]);
 
+    txtLyr.property("Transform").property("Scale").expression =
+      "try { var _s = thisComp.layer('Control').effect('Callout Label Size')('Slider'); [_s, _s]; } catch(e) { [100, 100]; }";
+
     if (useStyle === "l") {
       txtLyr.property("Transform").property("Position").expression =
         "try {\n" +
@@ -1132,8 +1135,10 @@ $.global.CSVTableVisualizer = (function () {
         "var _off = _line.effect('Bracket Offset')('Slider');\n" +
         "var _useTop = (_off < 0);\n" +
         "var _yHLine = _useTop ? Math.min(_pA[1], _pB[1]) : Math.max(_pA[1], _pB[1]);\n" +
+        "var _sc = 1;\n" +
+        "try { _sc = Math.max(0.1, _ctrl.effect('Callout Label Size')('Slider') / 100); } catch(eSc) {}\n" +
         "var _sr = sourceRectAtTime(time, false);\n" +
-        "var _halfW = (_sr.width / 2) + 20;\n" +
+        "var _halfW = ((_sr.width / 2) + 20) * _sc;\n" +
         "var _midX = (_pA[0] + _pB[0]) / 2;\n" +
         "var _clampedX = Math.max(_x0 + _halfW, Math.min(_x1 - _halfW, _midX));\n" +
         "var _slideDir = _useTop ? 14 : -14;\n" +
@@ -1152,11 +1157,13 @@ $.global.CSVTableVisualizer = (function () {
         "var _yBrk = Math.max(44, Math.min(thisComp.height - 44, _yRef + _off));\n" +
         "if (_off < 0) _yBrk = Math.min(_yBrk, Math.min(_pA[1], _pB[1]) - 18);\n" +
         "else _yBrk = Math.max(_yBrk, Math.max(_pA[1], _pB[1]) + 18);\n" +
+        "var _sc = 1;\n" +
+        "try { _sc = Math.max(0.1, _ctrl.effect('Callout Label Size')('Slider') / 100); } catch(eSc) {}\n" +
         "var _sr = sourceRectAtTime(time, false);\n" +
-        "var _halfW = (_sr.width / 2) + 20;\n" +
+        "var _halfW = ((_sr.width / 2) + 20) * _sc;\n" +
         "var _midX = (_pA[0] + _pB[0]) / 2;\n" +
         "var _clampedX = Math.max(_x0 + _halfW, Math.min(_x1 - _halfW, _midX));\n" +
-        "var _badgeGap = (_off < 0) ? -22 : 22;\n" +
+        "var _badgeGap = ((_off < 0) ? -22 : 22) * Math.max(0.8, _sc);\n" +
         "var _slideDir = (_off < 0) ? 14 : -14;\n" +
         "var _slide = easeOut(time, " + tLblStart.toFixed(3) + ", " + tLblEnd.toFixed(3) + ", _slideDir, 0);\n" +
         "[_clampedX, Math.max(24, Math.min(thisComp.height - 24, _yBrk + _badgeGap + _slide))];\n" +
@@ -1542,6 +1549,16 @@ $.global.CSVTableVisualizer = (function () {
     }
   }
 
+  function ensureCalloutEffects(ctrlLayer) {
+    var fxSize = getEffectSafe(ctrlLayer, "Callout Label Size");
+    if (!fxSize) {
+      fxSize = ctrlLayer.property("Effects").addProperty("ADBE Slider Control");
+      fxSize.name = "Callout Label Size";
+      fxSize.property("Slider").setValue(100);
+    }
+    return fxSize;
+  }
+
   function ensureMarginSliders(ctrlLayer, comp) {
     var m = getLayoutMetrics(comp);
     var defs = [
@@ -1680,6 +1697,7 @@ $.global.CSVTableVisualizer = (function () {
       lineFillVisible: readCheckbox("Line Fill", true),
       lineFillOpacity: readSlider("Line Fill Opacity", 22),
       lineFillColor: readColor("Line Fill Color", readColor("Line color", "#40c4ff")),
+      calloutLabelSize: readSlider("Callout Label Size", 100),
       hasIndicator: layerExists(comp, "Value_Indikator"),
       indicatorVisible: layerExists(comp, "Value_Indikator") ? !!comp.layer("Value_Indikator").enabled : false,
       indicatorAlign: Math.round(readSlider("Indicator Align", 1)),
@@ -1705,6 +1723,7 @@ $.global.CSVTableVisualizer = (function () {
       ensureAllTrackingHLineEffects(ctrlLayer);
       ensureHighLowEffects(ctrlLayer);
       ensureLineFillEffects(ctrlLayer);
+      ensureCalloutEffects(ctrlLayer);
       ensureMarginSliders(ctrlLayer, comp);
       ensureIndicatorEffects(ctrlLayer);
     } else {
@@ -1740,6 +1759,7 @@ $.global.CSVTableVisualizer = (function () {
       ensureIndicatorEffects(ctrlLayer);
       ensureHighLowEffects(ctrlLayer);
       ensureLineFillEffects(ctrlLayer);
+      ensureCalloutEffects(ctrlLayer);
 
       var fxYTrackX = ctrlLayer.property("Effects").addProperty("ADBE Slider Control");
       fxYTrackX.name = "Y Label Track X";
@@ -3306,6 +3326,8 @@ $.global.CSVTableVisualizer = (function () {
         ) {
           ensureLineFillEffects(ctrl);
           fx = getEffectSafe(ctrl, effectName);
+        } else if (!fx && effectName === "Callout Label Size") {
+          fx = ensureCalloutEffects(ctrl);
         } else if (!fx && effectName === "Tracking H-Line Size") {
           fx = ensureTrackingHLineSize(ctrl);
         } else if (!fx && effectName === "Tracking H-Line Color") {
@@ -3370,6 +3392,21 @@ $.global.CSVTableVisualizer = (function () {
               var posProp = lyr.property("Transform").property("Position");
               if (!posProp.expression || posProp.expression.indexOf("Y Label Track X") === -1) {
                 posProp.expression = yTrackExpr;
+              }
+            }
+          }
+        }
+
+        // Ensure older Callout_*_Text layers inherit Callout Label Size seamlessly
+        if (type !== "color" && effectName === "Callout Label Size") {
+          var calloutScaleExpr =
+            "try { var _s = thisComp.layer('Control').effect('Callout Label Size')('Slider'); [_s, _s]; } catch(e) { [100, 100]; }";
+          for (var ci = 1; ci <= actC.numLayers; ci++) {
+            var cLyr = actC.layer(ci);
+            if (/^Callout_\d+_Text$/.test(cLyr.name)) {
+              var scProp = cLyr.property("Transform").property("Scale");
+              if (!scProp.expression || scProp.expression.indexOf("Callout Label Size") === -1) {
+                scProp.expression = calloutScaleExpr;
               }
             }
           }
@@ -4717,6 +4754,7 @@ $.global.CSVTableVisualizer = (function () {
         app.beginUndoGroup("CSVTableVisualizer: Buat Callout Selisih");
         undoStarted = true;
 
+        ensureCalloutEffects(ctrl);
         var built = buildCalloutLayers(comp, data, bounds, idxA, idxB, calloutText, isPositive, durAnim, style);
         organizeLayers(comp);
 
