@@ -623,6 +623,38 @@
             </div>
           </section>
         </div>
+
+        <!-- 6. Font Layer Teks (Always accessible so user can sample font from any comp) -->
+        <section class="card" id="fontCard">
+          <div class="section-head">
+            <span class="section-label">Font Layer Teks</span>
+            <span class="badge subtle" id="fontDetectBadge">Pilih Teks</span>
+          </div>
+
+          <div class="font-preview-box" id="fontPreviewBox">
+            <div class="font-glyph" aria-hidden="true">Aa</div>
+            <div class="font-info">
+              <span class="font-name" id="fontDisplayName">Belum ada font terdeteksi</span>
+              <span class="font-source" id="fontSourceLayer">Pilih 1 layer teks di Timeline lalu arahkan kursor ke panel</span>
+            </div>
+          </div>
+
+          <div class="font-targets" id="fontTargetChips" role="group" aria-label="Target Layer Teks">
+            <button type="button" class="chip-btn active" data-font-target="title">Judul</button>
+            <button type="button" class="chip-btn active" data-font-target="xLabel">Label X</button>
+            <button type="button" class="chip-btn active" data-font-target="yLabel">Label Y</button>
+            <button type="button" class="chip-btn active" data-font-target="valueIndikator">Value</button>
+          </div>
+
+          <button type="button" class="btn-secondary btn-full mt-8" id="btnApplyFont" disabled>
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="4 7 4 4 20 4 20 7" />
+              <line x1="9" y1="20" x2="15" y2="20" />
+              <line x1="12" y1="4" x2="12" y2="20" />
+            </svg>
+            <span>Terapkan Font ke Comp</span>
+          </button>
+        </section>
       </div>
     </main>
 

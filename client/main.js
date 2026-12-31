@@ -23,6 +23,14 @@
     trackingActive: false,
     comps: [],
     pendingDeleteComp: "",
+    sampledFont: null,
+    fontLiveDetected: false,
+    fontTargets: {
+      title: true,
+      xLabel: true,
+      yLabel: true,
+      valueIndikator: true
+    },
     lockRatio: true,
     aspectRatio: 1920 / 1080,
     busy: false,
@@ -96,6 +104,13 @@
     chkTrackingHLine: document.getElementById("chkTrackingHLine"),
     hLineStyleBox: document.getElementById("hLineStyleBox"),
     chkHLineDash: document.getElementById("chkHLineDash"),
+
+    fontDetectBadge: document.getElementById("fontDetectBadge"),
+    fontPreviewBox: document.getElementById("fontPreviewBox"),
+    fontDisplayName: document.getElementById("fontDisplayName"),
+    fontSourceLayer: document.getElementById("fontSourceLayer"),
+    fontTargetChips: document.querySelectorAll("#fontTargetChips .chip-btn"),
+    btnApplyFont: document.getElementById("btnApplyFont"),
 
     statusBar: document.getElementById("statusBar"),
     statusText: document.getElementById("statusText"),
@@ -1003,6 +1018,47 @@
     });
   }
 
+  function updateFontCardUI() {
+    if (!els.fontPreviewBox) return;
+    var f = state.sampledFont;
+    var hasAnyTarget =
+      state.fontTargets.title ||
+      state.fontTargets.xLabel ||
+      state.fontTargets.yLabel ||
+      state.fontTargets.valueIndikator;
+
+    if (f && f.font) {
+      var niceName = f.fontFamily || f.font;
+      if (f.fontStyle && niceName.toLowerCase().indexOf(f.fontStyle.toLowerCase()) === -1) {
+        niceName = niceName + " · " + f.fontStyle;
+      }
+      els.fontPreviewBox.classList.add("has-font");
+      els.fontDisplayName.textContent = niceName;
+      els.fontDisplayName.title = f.font;
+      els.fontSourceLayer.textContent = "Dari layer: " + (f.layerName || "Text") + " (" + f.font + ")";
+      els.fontSourceLayer.title = els.fontSourceLayer.textContent;
+
+      if (state.fontLiveDetected) {
+        els.fontDetectBadge.textContent = "Terdeteksi";
+        els.fontDetectBadge.classList.remove("subtle");
+      } else {
+        els.fontDetectBadge.textContent = "Tersimpan";
+        els.fontDetectBadge.classList.add("subtle");
+      }
+    } else {
+      els.fontPreviewBox.classList.remove("has-font");
+      els.fontDisplayName.textContent = "Belum ada font terdeteksi";
+      els.fontDisplayName.title = "";
+      els.fontSourceLayer.textContent = "Pilih 1 layer teks di Timeline lalu arahkan kursor ke panel";
+      els.fontDetectBadge.textContent = "Pilih Teks";
+      els.fontDetectBadge.classList.add("subtle");
+    }
+
+    if (els.btnApplyFont) {
+      els.btnApplyFont.disabled = !state.isPluginComp || !(f && f.font) || !hasAnyTarget || state.busy;
+    }
+  }
+
   // ── Core State Sync (Triggered ONLY by Mouse Enter / Panel Focus — No Polling) ──
   function applyAppStateSnapshot(res) {
     state.activeCompName = res.activeCompName || "";
@@ -1012,8 +1068,16 @@
     state.activeCompHeight = res.activeCompHeight || 1080;
     state.isPluginComp = !!res.isPluginComp;
 
+    if (res.selectedTextFont && res.selectedTextFont.font) {
+      state.sampledFont = res.selectedTextFont;
+      state.fontLiveDetected = true;
+    } else {
+      state.fontLiveDetected = false;
+    }
+
     updateTrackingUI(res.trackingActive);
     applyControlValuesToUI(res.controls);
+    updateFontCardUI();
     renderCompsList(res.comps);
   }
 
@@ -1479,6 +1543,35 @@
             return;
           }
           if (res.controls) applyControlValuesToUI(res.controls);
+          setStatus(res.message, "success");
+        });
+      });
+    }
+
+    // Font target chips & Apply Font button
+    Array.prototype.forEach.call(els.fontTargetChips, function (chip) {
+      chip.addEventListener("click", function () {
+        var key = chip.getAttribute("data-font-target");
+        if (!key) return;
+        state.fontTargets[key] = !state.fontTargets[key];
+        chip.classList.toggle("active", !!state.fontTargets[key]);
+        updateFontCardUI();
+      });
+    });
+
+    if (els.btnApplyFont) {
+      els.btnApplyFont.addEventListener("click", function () {
+        if (!state.isPluginComp || !state.sampledFont || !state.sampledFont.font) return;
+        setStatus("Menerapkan font " + state.sampledFont.font + "...", "working");
+        callHost("applyFont", {
+          font: state.sampledFont.font,
+          targets: state.fontTargets
+        }).then(function (res) {
+          if (!res.ok) {
+            setStatus(res.message || "Gagal menerapkan font.", "error");
+            return;
+          }
+          applyAppStateSnapshot(res);
           setStatus(res.message, "success");
         });
       });

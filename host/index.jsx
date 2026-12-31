@@ -515,6 +515,34 @@ $.global.CSVTableVisualizer = (function () {
     };
   }
 
+  function detectSelectedTextFont() {
+    try {
+      var actC = app.project ? app.project.activeItem : null;
+      if (!actC || !(actC instanceof CompItem)) return null;
+      var selLayers = actC.selectedLayers;
+      if (!selLayers || selLayers.length === 0) return null;
+
+      for (var i = 0; i < selLayers.length; i++) {
+        var lyr = selLayers[i];
+        try {
+          var srcText = lyr.property("Source Text");
+          if (srcText) {
+            var td = srcText.value;
+            if (td && td.font) {
+              return {
+                layerName: lyr.name,
+                font: String(td.font),
+                fontFamily: td.fontFamily ? String(td.fontFamily) : String(td.font),
+                fontStyle: td.fontStyle ? String(td.fontStyle) : ""
+              };
+            }
+          }
+        } catch (e) {}
+      }
+    } catch (err) {}
+    return null;
+  }
+
   function buildStateSnapshot(extra) {
     var target = resolveTargetComp();
     var comp = target.comp;
@@ -529,6 +557,7 @@ $.global.CSVTableVisualizer = (function () {
       trackingActive: comp ? layerExists(comp, "Chart_Mover") : false,
       hasLineChart: comp ? layerExists(comp, "Line_Chart") : false,
       controls: comp ? readControlValues(comp) : null,
+      selectedTextFont: detectSelectedTextFont(),
       comps: getVisualizerComps()
     };
     if (extra) {
@@ -1932,6 +1961,125 @@ $.global.CSVTableVisualizer = (function () {
           try { app.endUndoGroup(); } catch (err2) {}
         }
         return stringifyJSON({ ok: false, message: "Gagal mengubah control: " + e.message });
+      }
+    },
+
+    applyFont: function (encodedPayload) {
+      var undoStarted = false;
+      try {
+        var params = decodePayload(encodedPayload);
+        var target = resolveTargetComp();
+        var comp = target.comp;
+        if (!comp) {
+          return stringifyJSON({
+            ok: false,
+            message: target.multiSelected
+              ? "Terpilih lebih dari 1 layer comp plugin. Pilih 1 layer saja."
+              : "Tidak ada komposisi plugin yang terhubung."
+          });
+        }
+
+        var fontName = trimStr(params.font);
+        if (!fontName) {
+          var liveFont = detectSelectedTextFont();
+          if (liveFont) fontName = liveFont.font;
+        }
+        if (!fontName) {
+          return stringifyJSON({
+            ok: false,
+            message: "Belum ada font terdeteksi. Pilih 1 layer teks di Timeline terlebih dahulu."
+          });
+        }
+
+        var targets = params.targets || { title: true, xLabel: true, yLabel: true, valueIndikator: true };
+
+        app.beginUndoGroup("CSVTableVisualizer: Ganti Font (" + fontName + ")");
+        undoStarted = true;
+
+        var updatedCount = 0;
+        for (var i = 1; i <= comp.numLayers; i++) {
+          var lyr = comp.layer(i);
+          var lName = lyr.name;
+          var matchKind = "";
+
+          if (targets.title && lName === "Chart_Title") matchKind = "title";
+          else if (targets.xLabel && lName.indexOf("XLabel_") === 0) matchKind = "xLabel";
+          else if (targets.yLabel && lName.indexOf("YLabel_") === 0) matchKind = "yLabel";
+          else if (targets.valueIndikator && lName === "Value_Indikator") matchKind = "value";
+
+          if (!matchKind) continue;
+
+          var srcTextProp = null;
+          try {
+            srcTextProp = lyr.property("Source Text");
+          } catch (e) {}
+          if (!srcTextProp) continue;
+
+          var hadExpr = false;
+          try {
+            if (srcTextProp.expression && srcTextProp.expressionEnabled) {
+              hadExpr = true;
+              srcTextProp.expressionEnabled = false;
+            }
+          } catch (eExpr1) {}
+
+          try {
+            var td = srcTextProp.value;
+            td.font = fontName;
+            srcTextProp.setValue(td);
+            updatedCount++;
+          } catch (eFont) {}
+
+          if (hadExpr) {
+            try { srcTextProp.expressionEnabled = true; } catch (eExpr2) {}
+          }
+
+          // Re-align Anchor Point after font change so YLabel & XLabel stay razor-aligned with grid
+          try {
+            if (matchKind === "yLabel") {
+              var yRect = lyr.sourceRectAtTime(0, false);
+              lyr.property("Transform").property("Anchor Point").setValue([
+                yRect.left + yRect.width,
+                yRect.top + yRect.height / 2
+              ]);
+            } else if (matchKind === "xLabel") {
+              var xRect = lyr.sourceRectAtTime(0, false);
+              var rot = lyr.property("Transform").property("Rotation").value;
+              if (Math.abs(rot) > 1) {
+                lyr.property("Transform").property("Anchor Point").setValue([
+                  xRect.left + xRect.width,
+                  xRect.top + xRect.height / 2
+                ]);
+              } else {
+                lyr.property("Transform").property("Anchor Point").setValue([
+                  xRect.left + xRect.width / 2,
+                  xRect.top
+                ]);
+              }
+            }
+          } catch (eAnchor) {}
+        }
+
+        app.endUndoGroup();
+        undoStarted = false;
+
+        if (updatedCount === 0) {
+          return stringifyJSON({
+            ok: false,
+            message: "Tidak ada layer teks target yang ditemukan pada '" + comp.name + "'."
+          });
+        }
+
+        return stringifyJSON(
+          buildStateSnapshot({
+            message: "Font '" + fontName + "' diterapkan ke " + updatedCount + " layer teks."
+          })
+        );
+      } catch (e) {
+        if (undoStarted) {
+          try { app.endUndoGroup(); } catch (err2) {}
+        }
+        return stringifyJSON({ ok: false, message: "Gagal mengganti font: " + e.message });
       }
     },
 
