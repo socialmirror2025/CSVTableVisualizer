@@ -924,7 +924,7 @@ $.global.CSVTableVisualizer = (function () {
       : valPart;
   }
 
-  function computeSmartCalloutPlacement(comp, data, bounds, idxA, idxB) {
+  function computeSmartCalloutPlacement(comp, data, bounds, idxA, idxB, forcedSide, excludeCalloutId, fallbackRatios) {
     var ctrlVals = readControlValues(comp);
     var m = getLayoutMetrics(comp);
     var mT = ctrlVals ? ctrlVals.marginTop : m.padY;
@@ -937,10 +937,18 @@ $.global.CSVTableVisualizer = (function () {
     // Scan ALL curve points between idxA..idxB (including intermediate points between snapped dots)
     var maxRatio = -999999;
     var minRatio = 999999;
-    for (var i = idxA; i <= idxB; i++) {
-      var yr = (data[i].nilai - bounds.min) / bounds.range;
-      if (yr > maxRatio) maxRatio = yr;
-      if (yr < minRatio) minRatio = yr;
+    if (data && bounds && bounds.range > 0 && idxA >= 0 && idxB < data.length) {
+      for (var i = idxA; i <= idxB; i++) {
+        var yr = (data[i].nilai - bounds.min) / bounds.range;
+        if (yr > maxRatio) maxRatio = yr;
+        if (yr < minRatio) minRatio = yr;
+      }
+    } else if (fallbackRatios && typeof fallbackRatios.maxRatio === "number" && typeof fallbackRatios.minRatio === "number") {
+      maxRatio = fallbackRatios.maxRatio;
+      minRatio = fallbackRatios.minRatio;
+    } else {
+      maxRatio = 0.65;
+      minRatio = 0.35;
     }
 
     var minYCurve = yBot - maxRatio * yH; // Visual highest peak (smallest pixel Y)
@@ -951,7 +959,10 @@ $.global.CSVTableVisualizer = (function () {
     var spaceAbove = minYCurve - safeTopLimit;
     var spaceBelow = yBot - maxYCurve;
 
-    var side = spaceAbove >= spaceBelow ? "above" : "below";
+    var side =
+      forcedSide === "above" || forcedSide === "below"
+        ? forcedSide
+        : (spaceAbove >= spaceBelow ? "above" : "below");
 
     // Avoid colliding with existing Callout_*_Line ranges on the same side by incrementing tier
     var usedTiers = {};
@@ -963,6 +974,9 @@ $.global.CSVTableVisualizer = (function () {
         try {
           if (lyr.comment && lyr.comment.indexOf("{") === 0) {
             var cm = parseJSON(lyr.comment);
+            if (cm && excludeCalloutId !== undefined && excludeCalloutId !== null && cm.id === excludeCalloutId) {
+              continue;
+            }
             if (cm && cm.side === side) {
               var overlaps = !(idxB + spanPad < cm.idxA || idxA - spanPad > cm.idxB);
               if (overlaps) {
@@ -1025,9 +1039,112 @@ $.global.CSVTableVisualizer = (function () {
     return outLyr;
   }
 
+  function buildCalloutAnchorSnippet(varName, hasTrail, trailName, fracVal, yRatioVal) {
+    if (hasTrail) {
+      return "var " + varName + " = thisComp.layer('" + trailName + "').toComp([0, 0]);\n";
+    }
+    return (
+      "var " + varName + "_dx = 0; var " + varName + "_dy = 0;\n" +
+      "try { var " + varName + "_cm = thisComp.layer('Chart_Mover').transform.position; " + varName + "_dx = " + varName + "_cm[0]; " + varName + "_dy = " + varName + "_cm[1]; } catch(eCm) {}\n" +
+      "var " + varName + " = [_cStart + (" + Number(fracVal).toFixed(6) + ") * _cW + " + varName + "_dx, _yBot - (" + Number(yRatioVal).toFixed(6) + ") * _yH + " + varName + "_dy];\n"
+    );
+  }
+
+  function buildCalloutLinePathExpr(useStyle, anchorASnippet, anchorBSnippet, refRatioStr) {
+    if (useStyle === "l") {
+      return (
+        "try {\n" +
+        MARGIN_EXPR_HEADER +
+        anchorASnippet +
+        anchorBSnippet +
+        "var _off = effect('Bracket Offset')('Slider');\n" +
+        "var _useTop = (_off < 0);\n" +
+        "var _corner = _useTop\n" +
+        "    ? ((_pA[1] >= _pB[1]) ? [_pA[0], _pB[1]] : [_pB[0], _pA[1]])\n" +
+        "    : ((_pA[1] >= _pB[1]) ? [_pB[0], _pA[1]] : [_pA[0], _pB[1]]);\n" +
+        "createPath([\n" +
+        "    [_pA[0] - _ax, _pA[1] - _ay],\n" +
+        "    [_corner[0] - _ax, _corner[1] - _ay],\n" +
+        "    [_pB[0] - _ax, _pB[1] - _ay]\n" +
+        "], [], [], false);\n" +
+        "} catch(e) { value; }"
+      );
+    }
+    return (
+      "try {\n" +
+      MARGIN_EXPR_HEADER +
+      anchorASnippet +
+      anchorBSnippet +
+      "var _off = effect('Bracket Offset')('Slider');\n" +
+      "var _yRef = _yBot - (" + refRatioStr + ") * _yH;\n" +
+      "var _yBrk = Math.max(44, Math.min(thisComp.height - 44, _yRef + _off));\n" +
+      "if (_off < 0) _yBrk = Math.min(_yBrk, Math.min(_pA[1], _pB[1]) - 18);\n" +
+      "else _yBrk = Math.max(_yBrk, Math.max(_pA[1], _pB[1]) + 18);\n" +
+      "createPath([\n" +
+      "    [_pA[0] - _ax, _pA[1] - _ay],\n" +
+      "    [_pA[0] - _ax, _yBrk - _ay],\n" +
+      "    [_pB[0] - _ax, _yBrk - _ay],\n" +
+      "    [_pB[0] - _ax, _pB[1] - _ay]\n" +
+      "], [], [], false);\n" +
+      "} catch(e) { value; }"
+    );
+  }
+
+  function buildCalloutTextPosExpr(useStyle, lineName, anchorASnippet, anchorBSnippet, refRatioStr, tLblStart, tLblEnd) {
+    if (useStyle === "l") {
+      return (
+        "try {\n" +
+        MARGIN_EXPR_HEADER +
+        "var _line = thisComp.layer('" + lineName + "');\n" +
+        anchorASnippet +
+        anchorBSnippet +
+        "var _off = _line.effect('Bracket Offset')('Slider');\n" +
+        "var _useTop = (_off < 0);\n" +
+        "var _yHLine = _useTop ? Math.min(_pA[1], _pB[1]) : Math.max(_pA[1], _pB[1]);\n" +
+        "var _sc = 1;\n" +
+        "try { _sc = Math.max(0.1, _ctrl.effect('Callout Label Size')('Slider') / 100); } catch(eSc) {}\n" +
+        "var _sr = sourceRectAtTime(time, false);\n" +
+        "var _halfW = ((_sr.width / 2) + 20) * _sc;\n" +
+        "var _midX = (_pA[0] + _pB[0]) / 2;\n" +
+        "var _clampedX = Math.max(_x0 + _halfW, Math.min(_x1 - _halfW, _midX));\n" +
+        "var _slideDir = _useTop ? 14 : -14;\n" +
+        "var _slide = easeOut(time, " + tLblStart.toFixed(3) + ", " + tLblEnd.toFixed(3) + ", _slideDir, 0);\n" +
+        "[_clampedX, Math.max(24, Math.min(thisComp.height - 24, _yHLine + _off + _slide))];\n" +
+        "} catch(e) { value; }"
+      );
+    }
+    return (
+      "try {\n" +
+      MARGIN_EXPR_HEADER +
+      "var _line = thisComp.layer('" + lineName + "');\n" +
+      anchorASnippet +
+      anchorBSnippet +
+      "var _off = _line.effect('Bracket Offset')('Slider');\n" +
+      "var _yRef = _yBot - (" + refRatioStr + ") * _yH;\n" +
+      "var _yBrk = Math.max(44, Math.min(thisComp.height - 44, _yRef + _off));\n" +
+      "if (_off < 0) _yBrk = Math.min(_yBrk, Math.min(_pA[1], _pB[1]) - 18);\n" +
+      "else _yBrk = Math.max(_yBrk, Math.max(_pA[1], _pB[1]) + 18);\n" +
+      "var _sc = 1;\n" +
+      "try { _sc = Math.max(0.1, _ctrl.effect('Callout Label Size')('Slider') / 100); } catch(eSc) {}\n" +
+      "var _sr = sourceRectAtTime(time, false);\n" +
+      "var _halfW = ((_sr.width / 2) + 20) * _sc;\n" +
+      "var _midX = (_pA[0] + _pB[0]) / 2;\n" +
+      "var _clampedX = Math.max(_x0 + _halfW, Math.min(_x1 - _halfW, _midX));\n" +
+      "var _badgeGap = ((_off < 0) ? -22 : 22) * Math.max(0.8, _sc);\n" +
+      "var _slideDir = (_off < 0) ? 14 : -14;\n" +
+      "var _slide = easeOut(time, " + tLblStart.toFixed(3) + ", " + tLblEnd.toFixed(3) + ", _slideDir, 0);\n" +
+      "[_clampedX, Math.max(24, Math.min(thisComp.height - 24, _yBrk + _badgeGap + _slide))];\n" +
+      "} catch(e) { value; }"
+    );
+  }
+
   function buildCalloutLayers(comp, data, bounds, idxA, idxB, calloutText, isPositive, duration, style) {
-    var useStyle = style === "l" ? "l" : "u";
-    var placement = computeSmartCalloutPlacement(comp, data, bounds, idxA, idxB);
+    var rawStyle = String(style || "u");
+    var useStyle = (rawStyle === "l" || rawStyle === "l-top" || rawStyle === "l-bottom") ? "l" : "u";
+    var forcedSide = null;
+    if (rawStyle === "u-top" || rawStyle === "l-top") forcedSide = "above";
+    else if (rawStyle === "u-bottom" || rawStyle === "l-bottom") forcedSide = "below";
+    var placement = computeSmartCalloutPlacement(comp, data, bounds, idxA, idxB, forcedSide);
     var calloutId = getNextCalloutId(comp);
     var baseName = "Callout_" + calloutId;
     var trailAName = "Trail_" + idxA;
@@ -1035,21 +1152,13 @@ $.global.CSVTableVisualizer = (function () {
     var hasTrailA = layerExists(comp, trailAName);
     var hasTrailB = layerExists(comp, trailBName);
 
-    function pointAnchorSnippet(varName, idx, hasTrail, trailName) {
-      if (hasTrail) {
-        return "var " + varName + " = thisComp.layer('" + trailName + "').toComp([0, 0]);\n";
-      }
-      var fracVal = idx / Math.max(1, data.length - 1);
-      var yRatioVal = (data[idx].nilai - bounds.min) / bounds.range;
-      return (
-        "var " + varName + "_dx = 0; var " + varName + "_dy = 0;\n" +
-        "try { var " + varName + "_cm = thisComp.layer('Chart_Mover').transform.position; " + varName + "_dx = " + varName + "_cm[0]; " + varName + "_dy = " + varName + "_cm[1]; } catch(eCm) {}\n" +
-        "var " + varName + " = [_cStart + (" + fracVal.toFixed(6) + ") * _cW + " + varName + "_dx, _yBot - (" + yRatioVal.toFixed(6) + ") * _yH + " + varName + "_dy];\n"
-      );
-    }
+    var fracAVal = idxA / Math.max(1, data.length - 1);
+    var yRatioAVal = (data[idxA].nilai - bounds.min) / bounds.range;
+    var fracBVal = idxB / Math.max(1, data.length - 1);
+    var yRatioBVal = (data[idxB].nilai - bounds.min) / bounds.range;
 
-    var anchorASnippet = pointAnchorSnippet("_pA", idxA, hasTrailA, trailAName);
-    var anchorBSnippet = pointAnchorSnippet("_pB", idxB, hasTrailB, trailBName);
+    var anchorASnippet = buildCalloutAnchorSnippet("_pA", hasTrailA, trailAName, fracAVal, yRatioAVal);
+    var anchorBSnippet = buildCalloutAnchorSnippet("_pB", hasTrailB, trailBName, fracBVal, yRatioBVal);
 
     var accentRgba = isPositive ? hex(52, 211, 153) : hex(248, 113, 113);
     var accentRgb = [accentRgba[0], accentRgba[1], accentRgba[2]];
@@ -1069,7 +1178,7 @@ $.global.CSVTableVisualizer = (function () {
         : placement.bracketOffset;
 
     // 1. Highlight Rings locked dynamically to Trail_* (via toComp) or exact margin/tracking data vertex
-    function createRing(ringName, idx, hasTrail, trailName) {
+    function createRing(ringName, hasTrail, trailName, fracVal, yRatioVal) {
       var rLyr = comp.layers.addShape();
       rLyr.name = ringName;
 
@@ -1094,7 +1203,7 @@ $.global.CSVTableVisualizer = (function () {
         rLyr.property("Transform").property("Position").expression =
           "try {\n" +
           MARGIN_EXPR_HEADER +
-          pointAnchorSnippet("_pR", idx, false, trailName) +
+          buildCalloutAnchorSnippet("_pR", false, trailName, fracVal, yRatioVal) +
           "_pR;\n" +
           "} catch(e) { value; }";
       }
@@ -1106,8 +1215,8 @@ $.global.CSVTableVisualizer = (function () {
       return collapseShapeLayer(rLyr, ringName, null, null);
     }
 
-    createRing(baseName + "_RingA", idxA, hasTrailA, trailAName);
-    createRing(baseName + "_RingB", idxB, hasTrailB, trailBName);
+    createRing(baseName + "_RingA", hasTrailA, trailAName, fracAVal, yRatioAVal);
+    createRing(baseName + "_RingB", hasTrailB, trailBName, fracBVal, yRatioBVal);
 
     // 2. Orthogonal Connector Line (U-Bracket or L-Shape) with Trim Paths IN & Bracket Offset slider
     var lineName = baseName + "_Line";
@@ -1117,6 +1226,13 @@ $.global.CSVTableVisualizer = (function () {
       idxB: idxB,
       needTrailA: hasTrailA,
       needTrailB: hasTrailB,
+      fracA: Number(fracAVal.toFixed(6)),
+      yRatioA: Number(yRatioAVal.toFixed(6)),
+      fracB: Number(fracBVal.toFixed(6)),
+      yRatioB: Number(yRatioBVal.toFixed(6)),
+      maxRatio: Number(placement.maxRatio.toFixed(6)),
+      minRatio: Number(placement.minRatio.toFixed(6)),
+      durAnim: Number(tStart.toFixed(4)),
       labelA: data[idxA].tanggal,
       labelB: data[idxB].tanggal,
       text: calloutText,
@@ -1154,42 +1270,7 @@ $.global.CSVTableVisualizer = (function () {
     initShape.closed = false;
     lp.property("Path").setValue(initShape);
 
-    if (useStyle === "l") {
-      lp.property("Path").expression =
-        "try {\n" +
-        MARGIN_EXPR_HEADER +
-        anchorASnippet +
-        anchorBSnippet +
-        "var _off = effect('Bracket Offset')('Slider');\n" +
-        "var _useTop = (_off < 0);\n" +
-        "var _corner = _useTop\n" +
-        "    ? ((_pA[1] >= _pB[1]) ? [_pA[0], _pB[1]] : [_pB[0], _pA[1]])\n" +
-        "    : ((_pA[1] >= _pB[1]) ? [_pB[0], _pA[1]] : [_pA[0], _pB[1]]);\n" +
-        "createPath([\n" +
-        "    [_pA[0] - _ax, _pA[1] - _ay],\n" +
-        "    [_corner[0] - _ax, _corner[1] - _ay],\n" +
-        "    [_pB[0] - _ax, _pB[1] - _ay]\n" +
-        "], [], [], false);\n" +
-        "} catch(e) { value; }";
-    } else {
-      lp.property("Path").expression =
-        "try {\n" +
-        MARGIN_EXPR_HEADER +
-        anchorASnippet +
-        anchorBSnippet +
-        "var _off = effect('Bracket Offset')('Slider');\n" +
-        "var _yRef = _yBot - (" + refRatioStr + ") * _yH;\n" +
-        "var _yBrk = Math.max(44, Math.min(thisComp.height - 44, _yRef + _off));\n" +
-        "if (_off < 0) _yBrk = Math.min(_yBrk, Math.min(_pA[1], _pB[1]) - 18);\n" +
-        "else _yBrk = Math.max(_yBrk, Math.max(_pA[1], _pB[1]) + 18);\n" +
-        "createPath([\n" +
-        "    [_pA[0] - _ax, _pA[1] - _ay],\n" +
-        "    [_pA[0] - _ax, _yBrk - _ay],\n" +
-        "    [_pB[0] - _ax, _yBrk - _ay],\n" +
-        "    [_pB[0] - _ax, _pB[1] - _ay]\n" +
-        "], [], [], false);\n" +
-        "} catch(e) { value; }";
-    }
+    lp.property("Path").expression = buildCalloutLinePathExpr(useStyle, anchorASnippet, anchorBSnippet, refRatioStr);
 
     var lrc = lgc.addProperty("ADBE Vector Filter - RC");
     lrc.property("Radius").setValue(6);
@@ -1253,50 +1334,8 @@ $.global.CSVTableVisualizer = (function () {
     txtLyr.property("Transform").property("Scale").expression =
       "try { var _s = thisComp.layer('Control').effect('Callout Label Size')('Slider'); [_s, _s]; } catch(e) { [120, 120]; }";
 
-    if (useStyle === "l") {
-      txtLyr.property("Transform").property("Position").expression =
-        "try {\n" +
-        MARGIN_EXPR_HEADER +
-        "var _line = thisComp.layer('" + lineName + "');\n" +
-        anchorASnippet +
-        anchorBSnippet +
-        "var _off = _line.effect('Bracket Offset')('Slider');\n" +
-        "var _useTop = (_off < 0);\n" +
-        "var _yHLine = _useTop ? Math.min(_pA[1], _pB[1]) : Math.max(_pA[1], _pB[1]);\n" +
-        "var _sc = 1;\n" +
-        "try { _sc = Math.max(0.1, _ctrl.effect('Callout Label Size')('Slider') / 100); } catch(eSc) {}\n" +
-        "var _sr = sourceRectAtTime(time, false);\n" +
-        "var _halfW = ((_sr.width / 2) + 20) * _sc;\n" +
-        "var _midX = (_pA[0] + _pB[0]) / 2;\n" +
-        "var _clampedX = Math.max(_x0 + _halfW, Math.min(_x1 - _halfW, _midX));\n" +
-        "var _slideDir = _useTop ? 14 : -14;\n" +
-        "var _slide = easeOut(time, " + tLblStart.toFixed(3) + ", " + tLblEnd.toFixed(3) + ", _slideDir, 0);\n" +
-        "[_clampedX, Math.max(24, Math.min(thisComp.height - 24, _yHLine + _off + _slide))];\n" +
-        "} catch(e) { value; }";
-    } else {
-      txtLyr.property("Transform").property("Position").expression =
-        "try {\n" +
-        MARGIN_EXPR_HEADER +
-        "var _line = thisComp.layer('" + lineName + "');\n" +
-        anchorASnippet +
-        anchorBSnippet +
-        "var _off = _line.effect('Bracket Offset')('Slider');\n" +
-        "var _yRef = _yBot - (" + refRatioStr + ") * _yH;\n" +
-        "var _yBrk = Math.max(44, Math.min(thisComp.height - 44, _yRef + _off));\n" +
-        "if (_off < 0) _yBrk = Math.min(_yBrk, Math.min(_pA[1], _pB[1]) - 18);\n" +
-        "else _yBrk = Math.max(_yBrk, Math.max(_pA[1], _pB[1]) + 18);\n" +
-        "var _sc = 1;\n" +
-        "try { _sc = Math.max(0.1, _ctrl.effect('Callout Label Size')('Slider') / 100); } catch(eSc) {}\n" +
-        "var _sr = sourceRectAtTime(time, false);\n" +
-        "var _halfW = ((_sr.width / 2) + 20) * _sc;\n" +
-        "var _midX = (_pA[0] + _pB[0]) / 2;\n" +
-        "var _clampedX = Math.max(_x0 + _halfW, Math.min(_x1 - _halfW, _midX));\n" +
-        "var _badgeGap = ((_off < 0) ? -22 : 22) * Math.max(0.8, _sc);\n" +
-        "var _slideDir = (_off < 0) ? 14 : -14;\n" +
-        "var _slide = easeOut(time, " + tLblStart.toFixed(3) + ", " + tLblEnd.toFixed(3) + ", _slideDir, 0);\n" +
-        "[_clampedX, Math.max(24, Math.min(thisComp.height - 24, _yBrk + _badgeGap + _slide))];\n" +
-        "} catch(e) { value; }";
-    }
+    txtLyr.property("Transform").property("Position").expression =
+      buildCalloutTextPosExpr(useStyle, lineName, anchorASnippet, anchorBSnippet, refRatioStr, tLblStart, tLblEnd);
 
     txtLyr.property("Transform").property("Opacity").expression =
       "easeOut(time, " + tLblStart.toFixed(3) + ", " + tLblEnd.toFixed(3) + ", 0, 100);";
@@ -4985,7 +5024,7 @@ $.global.CSVTableVisualizer = (function () {
         var isPositive = diff >= 0;
 
         var format = params.format || "both";
-        var style = params.style === "l" ? "l" : "u";
+        var style = String(params.style || "u-top");
         var pref = params.prefix !== undefined && params.prefix !== ""
           ? String(params.prefix)
           : (meta.indPrefix !== undefined ? String(meta.indPrefix) : "");
@@ -5012,8 +5051,8 @@ $.global.CSVTableVisualizer = (function () {
         app.endUndoGroup();
         undoStarted = false;
 
-        var styleLabel = built.style === "l" ? "L-Shape" : "U-Bracket";
-        var sideLabel = built.side === "above" ? "atas" : "bawah";
+        var styleLabel =
+          (built.style === "l" ? "L" : "U") + " " + (built.side === "below" ? "Bawah" : "Atas");
         return stringifyJSON(
           buildStateSnapshot({
             calloutId: built.calloutId,
@@ -5021,7 +5060,7 @@ $.global.CSVTableVisualizer = (function () {
             style: built.style,
             side: built.side,
             tier: built.tier,
-            message: "Callout #" + built.calloutId + " (" + styleLabel + ", " + calloutText + ") di area " + sideLabel + "."
+            message: "Callout #" + built.calloutId + " (" + styleLabel + ", " + calloutText + ")."
           })
         );
       } catch (e) {
@@ -5029,6 +5068,180 @@ $.global.CSVTableVisualizer = (function () {
           try { app.endUndoGroup(); } catch (err2) {}
         }
         return stringifyJSON({ ok: false, message: "Gagal membuat Callout: " + e.message });
+      }
+    },
+
+    updateCalloutStyle: function (encodedPayload) {
+      var undoStarted = false;
+      try {
+        var params = encodedPayload ? decodePayload(encodedPayload) : {};
+        var idNum = parseInt(params.id, 10);
+        if (isNaN(idNum) || idNum <= 0) {
+          return stringifyJSON({ ok: false, message: "ID Callout tidak valid." });
+        }
+
+        var target = resolveTargetComp();
+        var comp = target.comp;
+        if (!comp) {
+          return stringifyJSON({ ok: false, message: "Tidak ada komposisi plugin yang terhubung." });
+        }
+
+        var lineName = "Callout_" + idNum + "_Line";
+        var textName = "Callout_" + idNum + "_Text";
+        if (!layerExists(comp, lineName)) {
+          return stringifyJSON({ ok: false, message: "Callout #" + idNum + " tidak ditemukan di comp." });
+        }
+
+        var lineLyr = comp.layer(lineName);
+        var txtLyr = layerExists(comp, textName) ? comp.layer(textName) : null;
+        var cm = {};
+        try {
+          if (lineLyr.comment && lineLyr.comment.indexOf("{") === 0) {
+            cm = parseJSON(lineLyr.comment) || {};
+          }
+        } catch (eMeta) {}
+
+        var idxA = parseInt(cm.idxA, 10);
+        var idxB = parseInt(cm.idxB, 10);
+        if (isNaN(idxA)) idxA = 0;
+        if (isNaN(idxB)) idxB = 1;
+
+        var rawStyle = String(params.style || "u-top");
+        var useStyle = (rawStyle === "l" || rawStyle === "l-top" || rawStyle === "l-bottom") ? "l" : "u";
+        var forcedSide = null;
+        if (rawStyle === "u-top" || rawStyle === "l-top") forcedSide = "above";
+        else if (rawStyle === "u-bottom" || rawStyle === "l-bottom") forcedSide = "below";
+
+        var ctrl = layerExists(comp, "Control") ? comp.layer("Control") : null;
+        var buildMeta = readBuildMeta(ctrl);
+
+        var data = null;
+        var bounds = null;
+        try {
+          var effectivePath = buildMeta.csvPath || params.csvPath || "";
+          var rawText = readCSVText(effectivePath, params.csvContent);
+          if (rawText !== null) {
+            var effectiveCol = buildMeta.csvPath ? buildMeta.valueColIndex : params.valueColIndex;
+            var effectiveMaxRows = buildMeta.csvPath ? buildMeta.maxRows : params.maxRows;
+            var effectiveMaxX = buildMeta.maxXLabels !== undefined ? buildMeta.maxXLabels : params.maxXLabels;
+            var parsed = parseCSV(rawText, effectiveCol, effectiveMaxRows, effectiveMaxX);
+            if (parsed && parsed.data && parsed.data.length > 0) {
+              data = parsed.data;
+              if (
+                typeof buildMeta.boundsMin === "number" &&
+                typeof buildMeta.boundsMax === "number" &&
+                typeof buildMeta.boundsRange === "number" &&
+                buildMeta.boundsRange > 0
+              ) {
+                bounds = { min: buildMeta.boundsMin, max: buildMeta.boundsMax, range: buildMeta.boundsRange, gridRows: 4 };
+              } else {
+                bounds = getChartBounds(data, NaN, NaN);
+              }
+            }
+          }
+        } catch (eCsv) {}
+
+        var fallbackRatios = (typeof cm.maxRatio === "number" && typeof cm.minRatio === "number")
+          ? { maxRatio: cm.maxRatio, minRatio: cm.minRatio }
+          : null;
+        var placement = computeSmartCalloutPlacement(comp, data, bounds, idxA, idxB, forcedSide, idNum, fallbackRatios);
+
+        var trailAName = "Trail_" + idxA;
+        var trailBName = "Trail_" + idxB;
+        var hasTrailA = layerExists(comp, trailAName);
+        var hasTrailB = layerExists(comp, trailBName);
+
+        var fracAVal = typeof cm.fracA === "number"
+          ? cm.fracA
+          : (data && data.length > 1 ? idxA / (data.length - 1) : 0);
+        var yRatioAVal = typeof cm.yRatioA === "number"
+          ? cm.yRatioA
+          : (data && bounds && idxA < data.length ? (data[idxA].nilai - bounds.min) / bounds.range : 0.5);
+        var fracBVal = typeof cm.fracB === "number"
+          ? cm.fracB
+          : (data && data.length > 1 ? idxB / (data.length - 1) : 1);
+        var yRatioBVal = typeof cm.yRatioB === "number"
+          ? cm.yRatioB
+          : (data && bounds && idxB < data.length ? (data[idxB].nilai - bounds.min) / bounds.range : 0.5);
+
+        var anchorASnippet = buildCalloutAnchorSnippet("_pA", hasTrailA, trailAName, fracAVal, yRatioAVal);
+        var anchorBSnippet = buildCalloutAnchorSnippet("_pB", hasTrailB, trailBName, fracBVal, yRatioBVal);
+
+        var tStart = typeof cm.durAnim === "number" && !isNaN(cm.durAnim)
+          ? cm.durAnim
+          : getChartAnimDuration(comp, buildMeta);
+        var tLblStart = tStart + 0.25;
+        var tLblEnd = tStart + 0.70;
+        var refRatioStr = placement.refRatio.toFixed(6);
+
+        var effectiveOffset =
+          useStyle === "l"
+            ? (placement.side === "above" ? -(22 + placement.tier * 36) : (22 + placement.tier * 36))
+            : placement.bracketOffset;
+
+        var styleLabel = (useStyle === "l" ? "L" : "U") + " " + (placement.side === "below" ? "Bawah" : "Atas");
+
+        app.beginUndoGroup("CSVTableVisualizer: Ubah Gaya Callout #" + idNum);
+        undoStarted = true;
+
+        var fxOff = getEffectSafe(lineLyr, "Bracket Offset");
+        if (fxOff) {
+          fxOff.property("Slider").setValue(effectiveOffset);
+        }
+
+        // Update Path expression inside Callout_Bracket
+        try {
+          var brkGrp = lineLyr.property("Contents").property("Callout_Bracket");
+          var brkContents = brkGrp ? brkGrp.property("Contents") : null;
+          if (brkContents) {
+            var pathGrp = null;
+            try { pathGrp = brkContents.property("ADBE Vector Shape - Group"); } catch (eP1) {}
+            if (!pathGrp) {
+              for (var pi = 1; pi <= brkContents.numProperties; pi++) {
+                var pItem = brkContents.property(pi);
+                if (pItem && pItem.matchName === "ADBE Vector Shape - Group") {
+                  pathGrp = pItem;
+                  break;
+                }
+              }
+            }
+            if (pathGrp) {
+              pathGrp.property("Path").expression =
+                buildCalloutLinePathExpr(useStyle, anchorASnippet, anchorBSnippet, refRatioStr);
+            }
+          }
+        } catch (ePath) {}
+
+        if (txtLyr) {
+          txtLyr.property("Transform").property("Position").expression =
+            buildCalloutTextPosExpr(useStyle, lineName, anchorASnippet, anchorBSnippet, refRatioStr, tLblStart, tLblEnd);
+        }
+
+        cm.id = idNum;
+        cm.style = useStyle;
+        cm.side = placement.side;
+        cm.tier = placement.tier;
+        cm.maxRatio = Number(placement.maxRatio.toFixed(6));
+        cm.minRatio = Number(placement.minRatio.toFixed(6));
+        lineLyr.comment = stringifyJSON(cm);
+
+        app.endUndoGroup();
+        undoStarted = false;
+
+        return stringifyJSON(
+          buildStateSnapshot({
+            calloutId: idNum,
+            style: useStyle,
+            side: placement.side,
+            tier: placement.tier,
+            message: "Callout #" + idNum + " diubah ke " + styleLabel + "."
+          })
+        );
+      } catch (e) {
+        if (undoStarted) {
+          try { app.endUndoGroup(); } catch (err2) {}
+        }
+        return stringifyJSON({ ok: false, message: "Gagal mengubah gaya Callout: " + e.message });
       }
     },
 

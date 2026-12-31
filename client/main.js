@@ -37,7 +37,7 @@
       yLabel: true,
       valueIndikator: true
     },
-    calloutStyle: "u",
+    calloutStyle: "u-top",
     calloutFormat: "both",
     calloutState: { ready: false, count: 0, calloutCount: 0, items: [], viaLayer: false },
     lockRatio: true,
@@ -1640,19 +1640,32 @@
     els.calloutListWrap.classList.remove("hidden");
     els.calloutList.innerHTML = "";
 
+    var STYLE_OPTS = [
+      { key: "u-top", title: "U Atas", path: "M2 10V2.5h12V10" },
+      { key: "u-bottom", title: "U Bawah", path: "M2 2v7.5h12V2" },
+      { key: "l-top", title: "L Atas", path: "M2.5 10V2.5H14" },
+      { key: "l-bottom", title: "L Bawah", path: "M2.5 2v7.5H14" }
+    ];
+
     items.forEach(function (item) {
       var row = document.createElement("div");
       row.className = "callout-item" + (item.isPositive ? "" : " is-loss");
       row.setAttribute("role", "listitem");
       row.title = "Klik untuk memilih Callout_" + item.id + "_Line di Timeline AE";
 
+      var topRow = document.createElement("div");
+      topRow.className = "callout-item-top";
+
       var main = document.createElement("div");
       main.className = "callout-item-main";
 
       var tag = document.createElement("span");
       tag.className = "callout-style-tag";
-      tag.textContent = item.style === "l" ? "L" : "U";
-      tag.title = item.style === "l" ? "Siku L-Shape" : "Siku U-Bracket";
+      var isLStyle = item.style === "l" || item.style === "l-top" || item.style === "l-bottom";
+      var isBelowSide = item.side === "below" || item.style === "u-bottom" || item.style === "l-bottom";
+      var currentStyleKey = (isLStyle ? "l" : "u") + "-" + (isBelowSide ? "bottom" : "top");
+      tag.textContent = (isLStyle ? "L" : "U") + (isBelowSide ? "↓" : "↑");
+      tag.title = (isLStyle ? "Siku L " : "Siku U ") + (isBelowSide ? "Bawah" : "Atas");
       main.appendChild(tag);
 
       var infoBox = document.createElement("div");
@@ -1669,7 +1682,7 @@
       infoBox.appendChild(subEl);
 
       main.appendChild(infoBox);
-      row.appendChild(main);
+      topRow.appendChild(main);
 
       var delBtn = document.createElement("button");
       delBtn.type = "button";
@@ -1697,7 +1710,53 @@
         });
       });
 
-      row.appendChild(delBtn);
+      topRow.appendChild(delBtn);
+      row.appendChild(topRow);
+
+      // Inline icon-only connector style switcher
+      var styleBar = document.createElement("div");
+      styleBar.className = "callout-item-styles";
+      styleBar.setAttribute("role", "radiogroup");
+      styleBar.setAttribute("aria-label", "Gaya Konektor Callout #" + item.id);
+
+      STYLE_OPTS.forEach(function (opt) {
+        var sBtn = document.createElement("button");
+        sBtn.type = "button";
+        sBtn.className = "callout-style-mini" + (currentStyleKey === opt.key ? " active" : "");
+        sBtn.title = "Ubah ke " + opt.title;
+        sBtn.setAttribute("aria-label", "Ubah Callout #" + item.id + " ke " + opt.title);
+        sBtn.setAttribute("data-style", opt.key);
+        sBtn.innerHTML =
+          '<svg width="13" height="10" viewBox="0 0 16 12" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' +
+          '<path d="' + opt.path + '" />' +
+          "</svg>";
+
+        sBtn.addEventListener("click", function (e) {
+          e.stopPropagation();
+          if (state.busy || currentStyleKey === opt.key) return;
+          setStatus("Mengubah gaya Callout #" + item.id + " ke " + opt.title + "...", "working");
+          callHost("updateCalloutStyle", {
+            id: item.id,
+            style: opt.key,
+            csvPath: state.csvPath,
+            csvContent: state.csvPath ? "" : state.csvContent,
+            valueColIndex: state.valueColIndex,
+            maxRows: state.maxRows,
+            maxXLabels: state.maxXLabels
+          }).then(function (res) {
+            if (!res.ok) {
+              setStatus(res.message || "Gagal mengubah gaya Callout.", "error");
+              return;
+            }
+            applyAppStateSnapshot(res);
+            setStatus(res.message, "idle");
+          });
+        });
+
+        styleBar.appendChild(sBtn);
+      });
+
+      row.appendChild(styleBar);
 
       row.addEventListener("click", function () {
         if (state.busy) return;
@@ -2539,7 +2598,7 @@
           b.classList.remove("active");
         });
         btn.classList.add("active");
-        state.calloutStyle = btn.getAttribute("data-style") || "u";
+        state.calloutStyle = btn.getAttribute("data-style") || "u-top";
       });
     });
 
