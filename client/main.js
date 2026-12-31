@@ -962,10 +962,16 @@
     els.csvColRow.classList.remove("hidden");
   }
 
-  function applyLoadedCSV(summary, keepManualRange) {
+  function applyLoadedCSV(summary, keepManualRange, updateTitleFromFile) {
+    var prevFileKey = (state.csvPath || "") + "|" + (state.csvFileName || "");
     state.csvPath = summary.path !== undefined ? summary.path : state.csvPath;
     state.csvContent = summary.content !== undefined ? summary.content : state.csvContent;
     state.csvFileName = summary.fileName || state.csvFileName || "data.csv";
+    var nextFileKey = (state.csvPath || "") + "|" + (state.csvFileName || "");
+    if (els.chartTitle && (updateTitleFromFile || nextFileKey !== prevFileKey)) {
+      var cleanTitle = String(state.csvFileName || "").replace(/\.csv$/i, "").trim();
+      if (cleanTitle) els.chartTitle.value = cleanTitle;
+    }
     state.csvHeaders = summary.headers || [];
     state.valueColIndex = summary.valueColIndex || 1;
     state.csvData = summary.data || [];
@@ -1018,15 +1024,25 @@
         "Min " + formatNumberID(summary.min, 0) + "  ·  Max " + formatNumberID(summary.max, 0);
 
       if (!keepManualRange) {
-        els.minY.value = "";
-        els.maxY.value = "";
+        var minStr =
+          summary.min !== null && summary.min !== undefined && !isNaN(summary.min)
+            ? String(Math.round(Number(summary.min) * 10000) / 10000)
+            : "";
+        var maxStr =
+          summary.max !== null && summary.max !== undefined && !isNaN(summary.max)
+            ? String(Math.round(Number(summary.max) * 10000) / 10000)
+            : "";
+        els.minY.value = minStr;
+        els.minY.dataset.lastValid = minStr;
+        els.maxY.value = maxStr;
+        els.maxY.dataset.lastValid = maxStr;
       }
 
       renderSparkline(state.csvData);
       updateIndicatorPreview();
       updateIndicatorActionButton();
       setStatus(
-        "CSV dimuat: " + state.csvFileName + " (" + rowCount + " baris · Skala Auto).",
+        "CSV dimuat: " + state.csvFileName + " (" + rowCount + " baris · Min " + formatNumberID(summary.min, 0) + " – Max " + formatNumberID(summary.max, 0) + ").",
         "success"
       );
     } else {
@@ -1673,7 +1689,7 @@
       return;
     }
     state.csvContent = "";
-    applyLoadedCSV(res, false);
+    applyLoadedCSV(res, false, true);
   }
 
   async function reinspectCurrentCSV() {
@@ -1752,7 +1768,7 @@
       });
       if (res.ok) {
         state.csvContent = "";
-        applyLoadedCSV(res, false);
+        applyLoadedCSV(res, false, true);
         return;
       }
     }
@@ -1779,7 +1795,8 @@
           lastValue: vals.length ? vals[vals.length - 1] : null,
           data: parsed.data
         },
-        false
+        false,
+        true
       );
     };
     reader.onerror = function () {
