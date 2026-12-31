@@ -1123,7 +1123,7 @@ $.global.CSVTableVisualizer = (function () {
     ]);
 
     txtLyr.property("Transform").property("Scale").expression =
-      "try { var _s = thisComp.layer('Control').effect('Callout Label Size')('Slider'); [_s, _s]; } catch(e) { [100, 100]; }";
+      "try { var _s = thisComp.layer('Control').effect('Callout Label Size')('Slider'); [_s, _s]; } catch(e) { [120, 120]; }";
 
     if (useStyle === "l") {
       txtLyr.property("Transform").property("Position").expression =
@@ -1554,9 +1554,109 @@ $.global.CSVTableVisualizer = (function () {
     if (!fxSize) {
       fxSize = ctrlLayer.property("Effects").addProperty("ADBE Slider Control");
       fxSize.name = "Callout Label Size";
-      fxSize.property("Slider").setValue(100);
+      fxSize.property("Slider").setValue(120);
     }
     return fxSize;
+  }
+
+  function ensureGridStyleEffects(ctrlLayer) {
+    var fxCol = getEffectSafe(ctrlLayer, "Grid Color");
+    if (!fxCol) {
+      fxCol = ctrlLayer.property("Effects").addProperty("ADBE Color Control");
+      fxCol.name = "Grid Color";
+      try { fxCol.property("Color").setValue(hex(128, 128, 128)); } catch (e) {}
+    }
+
+    var fxStroke = getEffectSafe(ctrlLayer, "Grid Stroke Width");
+    if (!fxStroke) {
+      fxStroke = ctrlLayer.property("Effects").addProperty("ADBE Slider Control");
+      fxStroke.name = "Grid Stroke Width";
+      fxStroke.property("Slider").setValue(1);
+    }
+
+    var fxOp = getEffectSafe(ctrlLayer, "Grid Opacity");
+    if (!fxOp) {
+      fxOp = ctrlLayer.property("Effects").addProperty("ADBE Slider Control");
+      fxOp.name = "Grid Opacity";
+      fxOp.property("Slider").setValue(20);
+    }
+  }
+
+  function applyGridStrokeExpressions(strokeProp, isBaseline) {
+    if (!strokeProp) return;
+    try {
+      strokeProp.property("Color").expression =
+        "try { thisComp.layer('Control').effect('Grid Color')('Color'); } catch(e) { " +
+        (isBaseline ? "[0.4, 0.4, 0.4, 1]" : "[0.5, 0.5, 0.5, 1]") +
+        "; }";
+      strokeProp.property("Stroke Width").expression =
+        "try { Math.max(0, thisComp.layer('Control').effect('Grid Stroke Width')('Slider')); } catch(e) { 1; }";
+      strokeProp.property("Opacity").expression = isBaseline
+        ? "try { var _op = Math.min(100, Math.max(0, thisComp.layer('Control').effect('Grid Opacity')('Slider'))); Math.min(100, _op * 5); } catch(e) { 100; }"
+        : "try { Math.min(100, Math.max(0, thisComp.layer('Control').effect('Grid Opacity')('Slider'))); } catch(e) { 20; }";
+    } catch (e) {}
+  }
+
+  function findStrokeInContents(contents) {
+    if (!contents) return null;
+    try {
+      var direct = contents.property("ADBE Vector Graphic - Stroke");
+      if (direct) return direct;
+    } catch (e1) {}
+    try {
+      for (var i = 1; i <= contents.numProperties; i++) {
+        var p = contents.property(i);
+        if (p && p.matchName === "ADBE Vector Graphic - Stroke") return p;
+      }
+    } catch (e2) {}
+    return null;
+  }
+
+  function ensureGridStyleLinked(comp) {
+    if (!comp) return;
+    if (layerExists(comp, "Grid_Lines")) {
+      try {
+        var gridLyr = comp.layer("Grid_Lines");
+        var root = gridLyr.property("Contents");
+        var groupDefs = [
+          { name: "Baseline", isBase: true },
+          { name: "Grid_Horizontal", isBase: false },
+          { name: "Grid_Vertical", isBase: false }
+        ];
+        for (var g = 0; g < groupDefs.length; g++) {
+          var grp = null;
+          try { grp = root.property(groupDefs[g].name); } catch (eG) {}
+          if (grp) {
+            var st = findStrokeInContents(grp.property("Contents"));
+            if (st) {
+              var colExpr = "";
+              try { colExpr = st.property("Color").expression || ""; } catch (eC) {}
+              if (colExpr.indexOf("Grid Color") === -1) {
+                applyGridStrokeExpressions(st, groupDefs[g].isBase);
+              }
+            }
+          }
+        }
+      } catch (eGL) {}
+      return;
+    }
+    // Legacy multi-layer grid fallback
+    for (var i = 1; i <= comp.numLayers; i++) {
+      var lyr = comp.layer(i);
+      var isBaseLyr = lyr.name === "Baseline";
+      var isGridLyr = lyr.name.indexOf("Grid_Line_") === 0 || lyr.name.indexOf("Grid_VLine_") === 0;
+      if (!isBaseLyr && !isGridLyr) continue;
+      try {
+        var stLyr = findStrokeInContents(lyr.property("Contents"));
+        if (stLyr) {
+          var expr = "";
+          try { expr = stLyr.property("Color").expression || ""; } catch (eLE) {}
+          if (expr.indexOf("Grid Color") === -1) {
+            applyGridStrokeExpressions(stLyr, isBaseLyr);
+          }
+        }
+      } catch (eLeg) {}
+    }
   }
 
   function ensureMarginSliders(ctrlLayer, comp) {
@@ -1697,7 +1797,10 @@ $.global.CSVTableVisualizer = (function () {
       lineFillVisible: readCheckbox("Line Fill", true),
       lineFillOpacity: readSlider("Line Fill Opacity", 22),
       lineFillColor: readColor("Line Fill Color", readColor("Line color", "#40c4ff")),
-      calloutLabelSize: readSlider("Callout Label Size", 100),
+      calloutLabelSize: readSlider("Callout Label Size", 120),
+      gridColor: readColor("Grid Color", "#808080"),
+      gridStrokeWidth: readSlider("Grid Stroke Width", 1),
+      gridOpacity: readSlider("Grid Opacity", 20),
       hasIndicator: layerExists(comp, "Value_Indikator"),
       indicatorVisible: layerExists(comp, "Value_Indikator") ? !!comp.layer("Value_Indikator").enabled : false,
       indicatorAlign: Math.round(readSlider("Indicator Align", 1)),
@@ -1724,6 +1827,7 @@ $.global.CSVTableVisualizer = (function () {
       ensureHighLowEffects(ctrlLayer);
       ensureLineFillEffects(ctrlLayer);
       ensureCalloutEffects(ctrlLayer);
+      ensureGridStyleEffects(ctrlLayer);
       ensureMarginSliders(ctrlLayer, comp);
       ensureIndicatorEffects(ctrlLayer);
     } else {
@@ -1760,6 +1864,7 @@ $.global.CSVTableVisualizer = (function () {
       ensureHighLowEffects(ctrlLayer);
       ensureLineFillEffects(ctrlLayer);
       ensureCalloutEffects(ctrlLayer);
+      ensureGridStyleEffects(ctrlLayer);
 
       var fxYTrackX = ctrlLayer.property("Effects").addProperty("ADBE Slider Control");
       fxYTrackX.name = "Y Label Track X";
@@ -1936,6 +2041,7 @@ $.global.CSVTableVisualizer = (function () {
     bStroke.property("Color").setValue([0.4, 0.4, 0.4, 1]);
     bStroke.property("Stroke Width").setValue(1);
     bStroke.property("Opacity").setValue(100);
+    applyGridStrokeExpressions(bStroke, true);
 
     // 2. Grid_Horizontal group (all horizontal Y grid lines sharing 1 clean Stroke)
     var hGrp = rootContents.addProperty("ADBE Vector Group");
@@ -1966,6 +2072,7 @@ $.global.CSVTableVisualizer = (function () {
     hStroke.property("Color").setValue([0.5, 0.5, 0.5, 1]);
     hStroke.property("Stroke Width").setValue(1);
     hStroke.property("Opacity").setValue(20);
+    applyGridStrokeExpressions(hStroke, false);
 
     // 3. Grid_Vertical group (all vertical X grid lines sharing 1 clean Stroke, synced to Chart_Mover when Tracking is ON)
     var vGrp = rootContents.addProperty("ADBE Vector Group");
@@ -2000,6 +2107,7 @@ $.global.CSVTableVisualizer = (function () {
     vStroke.property("Color").setValue([0.5, 0.5, 0.5, 1]);
     vStroke.property("Stroke Width").setValue(1);
     vStroke.property("Opacity").setValue(20);
+    applyGridStrokeExpressions(vStroke, false);
 
     gridLayer = collapseShapeLayer(gridLayer, "Grid_Lines", null, null);
 
@@ -3328,6 +3436,14 @@ $.global.CSVTableVisualizer = (function () {
           fx = getEffectSafe(ctrl, effectName);
         } else if (!fx && effectName === "Callout Label Size") {
           fx = ensureCalloutEffects(ctrl);
+        } else if (
+          !fx &&
+          (effectName === "Grid Color" ||
+            effectName === "Grid Stroke Width" ||
+            effectName === "Grid Opacity")
+        ) {
+          ensureGridStyleEffects(ctrl);
+          fx = getEffectSafe(ctrl, effectName);
         } else if (!fx && effectName === "Tracking H-Line Size") {
           fx = ensureTrackingHLineSize(ctrl);
         } else if (!fx && effectName === "Tracking H-Line Color") {
@@ -3400,7 +3516,7 @@ $.global.CSVTableVisualizer = (function () {
         // Ensure older Callout_*_Text layers inherit Callout Label Size seamlessly
         if (type !== "color" && effectName === "Callout Label Size") {
           var calloutScaleExpr =
-            "try { var _s = thisComp.layer('Control').effect('Callout Label Size')('Slider'); [_s, _s]; } catch(e) { [100, 100]; }";
+            "try { var _s = thisComp.layer('Control').effect('Callout Label Size')('Slider'); [_s, _s]; } catch(e) { [120, 120]; }";
           for (var ci = 1; ci <= actC.numLayers; ci++) {
             var cLyr = actC.layer(ci);
             if (/^Callout_\d+_Text$/.test(cLyr.name)) {
@@ -3410,6 +3526,15 @@ $.global.CSVTableVisualizer = (function () {
               }
             }
           }
+        }
+
+        // Ensure older comps' Grid_Lines (or legacy Grid_Line/Baseline layers) inherit Grid Style expressions seamlessly
+        if (
+          effectName === "Grid Color" ||
+          effectName === "Grid Stroke Width" ||
+          effectName === "Grid Opacity"
+        ) {
+          ensureGridStyleLinked(actC);
         }
 
         // Ensure older comps that lacked the new H-Line style expressions get upgraded seamlessly

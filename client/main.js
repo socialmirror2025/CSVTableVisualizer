@@ -210,7 +210,9 @@
     { key: "trackingHLineSize", effect: "Tracking H-Line Size", rng: "rngHLineSize", num: "numHLineSize", defaultVal: 1.5 },
     { key: "highLowSize", effect: "High-Low Size", rng: "rngHLSize", num: "numHLSize", defaultVal: 1.5 },
     { key: "lineFillOpacity", effect: "Line Fill Opacity", rng: "rngLineFillOpacity", num: "numLineFillOpacity", defaultVal: 22 },
-    { key: "calloutLabelSize", effect: "Callout Label Size", rng: "rngCalloutSize", num: "numCalloutSize", defaultVal: 100 },
+    { key: "calloutLabelSize", effect: "Callout Label Size", rng: "rngCalloutSize", num: "numCalloutSize", defaultVal: 120 },
+    { key: "gridStrokeWidth", effect: "Grid Stroke Width", rng: "rngGridStrokeWidth", num: "numGridStrokeWidth", defaultVal: 1 },
+    { key: "gridOpacity", effect: "Grid Opacity", rng: "rngGridOpacity", num: "numGridOpacity", defaultVal: 20 },
     { key: "indicatorSize", effect: "Indicator Size", rng: "rngIndSize", num: "numIndSize", defaultVal: 112 },
     { key: "indicatorRadius", effect: "Indicator Radius", rng: "rngIndRadius", num: "numIndRadius", defaultVal: 8 },
     { key: "indicatorBgOpacity", effect: "Indicator BG Opacity", rng: "rngIndOpacity", num: "numIndOpacity", defaultVal: 90 }
@@ -241,6 +243,7 @@
     { key: "highColor", effect: "High Color", input: "ctrlHighColor", swatch: "swatchHighColor", hex: "hexHighColor" },
     { key: "lowColor", effect: "Low Color", input: "ctrlLowColor", swatch: "swatchLowColor", hex: "hexLowColor" },
     { key: "lineFillColor", effect: "Line Fill Color", input: "ctrlLineFillColor", swatch: "swatchLineFillColor", hex: "hexLineFillColor" },
+    { key: "gridColor", effect: "Grid Color", input: "ctrlGridColor", swatch: "swatchGridColor", hex: "hexGridColor" },
     { key: "indicatorTextColor", effect: "Indicator Text Color", input: "ctrlIndTextColor", swatch: "swatchIndTextColor", hex: "hexIndTextColor" },
     { key: "indicatorBgColor", effect: "Indicator BG Color", input: "ctrlIndBgColor", swatch: "swatchIndBgColor", hex: "hexIndBgColor" }
   ];
