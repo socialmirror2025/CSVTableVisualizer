@@ -3917,6 +3917,46 @@ $.global.CSVTableVisualizer = (function () {
     return "";
   }
 
+  // Value_Indikator intro (only when Grid Intro Anim is ON, i.e. chart start > 0):
+  // Swipe Up (slide +28px -> 0) + Fade In Opacity, layered on top of the user's static Position via 'value'.
+  var INDICATOR_INTRO_DUR = 0.5;
+  var INDICATOR_INTRO_SLIDE = 28;
+
+  function applyIndicatorIntroAnim(tagLayer, tStart) {
+    if (!tagLayer) return;
+    var posProp = tagLayer.property("Transform").property("Position");
+    var opProp = tagLayer.property("Transform").property("Opacity");
+    if (typeof tStart === "number" && !isNaN(tStart) && tStart > 0) {
+      var t0 = tStart.toFixed(3);
+      var t1 = (tStart + INDICATOR_INTRO_DUR).toFixed(3);
+      try {
+        posProp.expression =
+          "var _sy = easeOut(time, " + t0 + ", " + t1 + ", " + INDICATOR_INTRO_SLIDE + ", 0);\n" +
+          "value + [0, _sy];";
+      } catch (eP) {}
+      try {
+        opProp.expression = "easeOut(time, " + t0 + ", " + t1 + ", 0, 100);";
+      } catch (eO) {}
+    } else {
+      try { posProp.expression = ""; } catch (eP2) {}
+      try {
+        opProp.expression = "";
+        opProp.setValue(100);
+      } catch (eO2) {}
+    }
+  }
+
+  // Read a Position value WITHOUT the intro swipe-up expression offset (prevents cumulative drift on Update)
+  function readPreExprPosition(posProp) {
+    if (!posProp) return null;
+    try {
+      var v = posProp.valueAtTime(0, true);
+      if (v && v.length >= 2 && !isNaN(v[0])) return v;
+    } catch (e) {}
+    try { return posProp.value; } catch (e2) {}
+    return null;
+  }
+
   function buildValueIndikatorManual(comp, data, duration, prefix, suffix, numDecimals, preferredFont, startTime) {
     var activeFont = resolveActiveCompFont(comp, preferredFont);
     var tStart = (typeof startTime === "number" && !isNaN(startTime) && startTime >= 0) ? startTime : CHART_INTRO_DUR;
@@ -4025,10 +4065,7 @@ $.global.CSVTableVisualizer = (function () {
     }
     tagLayer.property("Transform").property("Scale").expression =
       "try { var s = thisComp.layer('Control').effect('Indicator Size')('Slider'); [s, s]; } catch(e) { value; }";
-    if (tStart > 0) {
-      tagLayer.property("Transform").property("Opacity").expression =
-        "easeOut(time, " + tStart.toFixed(3) + ", " + (tStart + 0.2).toFixed(3) + ", 0, 100);";
-    }
+    applyIndicatorIntroAnim(tagLayer, tStart);
 
     // Real ShapeLayer background box parented to Value_Indikator
     // Explicitly reset Scale to [100, 100] AFTER parenting so AE doesn't counter-scale when Indicator Size != 100%
@@ -4189,10 +4226,7 @@ $.global.CSVTableVisualizer = (function () {
     }
     tagLayer.property("Transform").property("Scale").expression =
       "try { var s = thisComp.layer('Control').effect('Indicator Size')('Slider'); [s, s]; } catch(e) { value; }";
-    if (tStart > 0) {
-      tagLayer.property("Transform").property("Opacity").expression =
-        "easeOut(time, " + tStart.toFixed(3) + ", " + (tStart + 0.2).toFixed(3) + ", 0, 100);";
-    }
+    applyIndicatorIntroAnim(tagLayer, tStart);
 
     var bgLayer = comp.layers.addShape();
     bgLayer.name = "Value_Indikator_BG";
@@ -4541,13 +4575,7 @@ $.global.CSVTableVisualizer = (function () {
               .replace(/var tStart = [-0-9.]+;/g, "var tStart = " + newStart.toFixed(3) + ";")
               .replace(/var _ts = [-0-9.]+;/g, "var _ts = " + newStart.toFixed(3) + ";");
           }
-          var vOp = lyr.property("Transform").property("Opacity");
-          if (newStart > 0) {
-            vOp.expression = "easeOut(time, " + newStart.toFixed(3) + ", " + (newStart + 0.2).toFixed(3) + ", 0, 100);";
-          } else {
-            vOp.expression = "";
-            vOp.setValue(100);
-          }
+          applyIndicatorIntroAnim(lyr, newStart);
         } catch (eV) {}
       }
 
@@ -4695,7 +4723,7 @@ $.global.CSVTableVisualizer = (function () {
       if (ctrl) {
         var meta = readBuildMeta(ctrl);
         try {
-          var curInd = indPosProp.value;
+          var curInd = readPreExprPosition(indPosProp);
           var isAlreadyTrackPos =
             curInd &&
             Math.abs(curInd[0] - TRACKING_VERTICAL_IND_POS[0]) < 0.5 &&
@@ -5931,7 +5959,7 @@ $.global.CSVTableVisualizer = (function () {
         var prevIndPos = null;
         if (hadInd) {
           try {
-            var pVal = comp.layer("Value_Indikator").property("Transform").property("Position").value;
+            var pVal = readPreExprPosition(comp.layer("Value_Indikator").property("Transform").property("Position"));
             if (pVal && pVal.length >= 2) prevIndPos = [pVal[0], pVal[1]];
           } catch (eP) {}
         }
@@ -6109,7 +6137,7 @@ $.global.CSVTableVisualizer = (function () {
         var prevIndPos = null;
         if (hadIndicator) {
           try {
-            var curIndPos = comp.layer("Value_Indikator").property("Transform").property("Position").value;
+            var curIndPos = readPreExprPosition(comp.layer("Value_Indikator").property("Transform").property("Position"));
             if (curIndPos && curIndPos.length >= 2) prevIndPos = [curIndPos[0], curIndPos[1]];
           } catch (eIP) {}
         }
