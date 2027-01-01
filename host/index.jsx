@@ -640,15 +640,96 @@ $.global.CSVTableVisualizer = (function () {
     return [clamp01(r), clamp01(g), clamp01(b), 1];
   }
 
+  var PLUGIN_EXACT_LAYERS = {
+    Control: true,
+    Background: true,
+    Chart_Title: true,
+    Grid_Lines: true,
+    Baseline: true,
+    Tracking_HLine: true,
+    Tracking_Guide_9x16: true,
+    Chart_Mover: true,
+    High_Line: true,
+    Low_Line: true,
+    High_Label: true,
+    Low_Label: true,
+    Value_Indikator: true,
+    Value_Indikator_BG: true,
+    Chart_Legend_Swatches: true,
+    XLabel_Group_Marker: true
+  };
+
+  var PLUGIN_LAYER_PREFIXES = [
+    "Line_Chart",
+    "Line_Fill",
+    "Bar_",
+    "Dot_Cursor",
+    "Trail_",
+    "XLabel_",
+    "YLabel_",
+    "Legend_Label_",
+    "Callout_",
+    "Grid_Line_",
+    "Grid_VLine_"
+  ];
+
+  function isPluginManagedLayerName(name) {
+    if (!name) return false;
+    if (PLUGIN_EXACT_LAYERS.hasOwnProperty(name)) return true;
+    for (var i = 0; i < PLUGIN_LAYER_PREFIXES.length; i++) {
+      if (name.indexOf(PLUGIN_LAYER_PREFIXES[i]) === 0) return true;
+    }
+    return false;
+  }
+
+  function syncLayerDurationsToComp(comp, targetDur, prevDur) {
+    if (!comp) return;
+    var dur = (typeof targetDur === "number" && !isNaN(targetDur) && targetDur > 0) ? targetDur : comp.duration;
+    if (isNaN(dur) || dur <= 0) return;
+
+    for (var i = 1; i <= comp.numLayers; i++) {
+      var lyr = comp.layer(i);
+      if (!lyr || !isPluginManagedLayerName(lyr.name)) continue;
+      var wasLocked = false;
+      try {
+        wasLocked = !!lyr.locked;
+        if (wasLocked) lyr.locked = false;
+      } catch (eU) {}
+      try {
+        if (typeof lyr.inPoint === "number" && lyr.inPoint > 0) {
+          lyr.inPoint = 0;
+        }
+        lyr.outPoint = dur;
+      } catch (eDur) {}
+      if (wasLocked) {
+        try { lyr.locked = true; } catch (eR) {}
+      }
+    }
+
+    try {
+      if (
+        typeof comp.workAreaStart === "number" &&
+        typeof comp.workAreaDuration === "number" &&
+        comp.workAreaStart <= 0.001 &&
+        ((typeof prevDur === "number" && !isNaN(prevDur) && Math.abs(comp.workAreaDuration - prevDur) <= 0.05) ||
+          comp.workAreaDuration > dur)
+      ) {
+        comp.workAreaDuration = dur;
+      }
+    } catch (eWA) {}
+  }
+
   function getOrCreateComp(name, w, h, dur, fps) {
     var proj = app.project;
     for (var i = 1; i <= proj.numItems; i++) {
       if (proj.item(i) instanceof CompItem && proj.item(i).name === name) {
         var existing = proj.item(i);
+        var prevDur = existing.duration;
         existing.width = w;
         existing.height = h;
         existing.duration = dur;
         existing.frameRate = fps;
+        syncLayerDurationsToComp(existing, dur, prevDur);
         return existing;
       }
     }
@@ -2699,6 +2780,22 @@ $.global.CSVTableVisualizer = (function () {
           "} catch(e) {\n" +
           "    6;\n" +
           "}";
+
+        var offsetProp = null;
+        try {
+          offsetProp = dashes.addProperty("ADBE Vector Stroke Offset");
+        } catch (eOff) {
+          try { offsetProp = dashes.property("ADBE Vector Stroke Offset"); } catch (eOff2) {}
+        }
+        if (offsetProp) {
+          offsetProp.setValue(0);
+          offsetProp.expression =
+            "try {\n" +
+            "    (thisComp.layer('Control').effect('Tracking H-Line Dash')('Checkbox') == 1) ? (time * -20) : 0;\n" +
+            "} catch(e) {\n" +
+            "    time * -20;\n" +
+            "}";
+        }
       }
     } catch (dashErr) {}
 
@@ -2750,6 +2847,24 @@ $.global.CSVTableVisualizer = (function () {
     }
 
     return hLayer;
+  }
+
+  function hasTrackingHLineDashOffset(comp) {
+    if (!comp || !layerExists(comp, "Tracking_HLine")) return false;
+    try {
+      var dashes = comp
+        .layer("Tracking_HLine")
+        .property("Contents")
+        .property("HLine_Group")
+        .property("Contents")
+        .property("ADBE Vector Graphic - Stroke")
+        .property("Dashes");
+      if (!dashes) return false;
+      var offProp = dashes.property("ADBE Vector Stroke Offset");
+      return !!(offProp && offProp.expression && offProp.expression.indexOf("time * -20") !== -1);
+    } catch (e) {
+      return false;
+    }
   }
 
   function buildHighLowLines(comp, data, bounds, duration) {
@@ -4992,7 +5107,7 @@ $.global.CSVTableVisualizer = (function () {
               .property("Contents")
               .property("ADBE Vector Graphic - Stroke")
               .property("Stroke Width").expression;
-            if (!stExpr || stExpr.indexOf("Tracking H-Line Size") === -1) {
+            if (!stExpr || stExpr.indexOf("Tracking H-Line Size") === -1 || !hasTrackingHLineDashOffset(actC)) {
               needsRebuild = true;
             }
           } catch (chkErr) {
@@ -5431,7 +5546,9 @@ $.global.CSVTableVisualizer = (function () {
         ensureGridIntroLinkedOnLegacy(actC);
 
         if (actC.duration < newEnd) {
+          var prevActDur = actC.duration;
           actC.duration = newEnd;
+          syncLayerDurationsToComp(actC, newEnd, prevActDur);
         }
 
         retimeCompChartStart(actC, oldStart, newStart, durAnim);
@@ -5530,7 +5647,7 @@ $.global.CSVTableVisualizer = (function () {
         var fx = ensureTrackingHLineCheckbox(ctrl);
         fx.property("Checkbox").setValue(enabled ? 1 : 0);
 
-        if (!layerExists(actC, "Tracking_HLine")) {
+        if (!layerExists(actC, "Tracking_HLine") || !hasTrackingHLineDashOffset(actC)) {
           buildTrackingHLine(actC, getChartStartTime(actC, readBuildMeta(ctrl)));
           organizeLayers(actC);
         }
@@ -5702,7 +5819,7 @@ $.global.CSVTableVisualizer = (function () {
           ensureGridStyleLinked(comp);
         }
 
-        if (!layerExists(comp, "Tracking_HLine") || meta.dimSig !== dimSig || meta.chartStart !== tChartStart) {
+        if (!layerExists(comp, "Tracking_HLine") || meta.dimSig !== dimSig || meta.chartStart !== tChartStart || !hasTrackingHLineDashOffset(comp)) {
           buildTrackingHLine(comp, tChartStart);
         }
 
@@ -6020,10 +6137,12 @@ $.global.CSVTableVisualizer = (function () {
         undoStarted = true;
 
         // Update composition dimensions, duration, and FPS in-place (preserves precomp links!)
+        var prevCompDur = comp.duration;
         comp.width = cw;
         comp.height = ch;
         comp.duration = durComp;
         comp.frameRate = fps;
+        syncLayerDurationsToComp(comp, durComp, prevCompDur);
         comp.openInViewer();
 
         var wasTracking = false;
@@ -6090,7 +6209,7 @@ $.global.CSVTableVisualizer = (function () {
           ensureGridStyleLinked(comp);
         }
 
-        if (!layerExists(comp, "Tracking_HLine") || meta.dimSig !== dimSig || meta.chartStart !== tChartStart) {
+        if (!layerExists(comp, "Tracking_HLine") || meta.dimSig !== dimSig || meta.chartStart !== tChartStart || !hasTrackingHLineDashOffset(comp)) {
           buildTrackingHLine(comp, tChartStart);
         }
 
@@ -6258,6 +6377,7 @@ $.global.CSVTableVisualizer = (function () {
 
         ensureTextColorLinked(comp);
         addBackground(comp);
+        syncLayerDurationsToComp(comp, durComp, prevCompDur);
         organizeLayers(comp);
 
         if (wasTracking) {
