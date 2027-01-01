@@ -282,59 +282,83 @@
     { key: "indicatorBgColor", effect: "Indicator BG Color", input: "ctrlIndBgColor", swatch: "swatchIndBgColor", hex: "hexIndBgColor" }
   ];
 
-  // ── Host Bridge Helper ──
+  // ── Host Bridge Helper (Serialized Queue + Lazy Safe Load) ──
   var hostChecked = false;
+  var hostLoadPromise = null;
+  var evalQueue = Promise.resolve();
 
-  function ensureHostLoaded() {
+  function runSerializedEval(script) {
     return new Promise(function (resolve) {
-      if (!csInterface.isInCEP() || hostChecked) {
-        resolve();
-        return;
-      }
-      csInterface.evalScript("typeof CSVTableVisualizer !== 'undefined'", function (exists) {
-        if (exists === "true") {
-          hostChecked = true;
-          resolve();
-          return;
-        }
-        var extPath = csInterface.getSystemPath(SystemPath.EXTENSION);
-        if (!extPath) {
-          resolve();
-          return;
-        }
-        var jsxPath = (extPath.replace(/\\/g, "/") + "/host/index.jsx").replace(/'/g, "\\'");
-        csInterface.evalScript("$.evalFile('" + jsxPath + "')", function () {
-          hostChecked = true;
-          resolve();
+      evalQueue = evalQueue
+        .catch(function () {})
+        .then(function () {
+          return new Promise(function (done) {
+            if (!csInterface.isInCEP()) {
+              resolve("EvalScript error.");
+              done();
+              return;
+            }
+            csInterface.evalScript(script, function (res) {
+              resolve(res);
+              done();
+            });
+          });
         });
-      });
     });
   }
 
+  function ensureHostLoaded() {
+    if (!csInterface.isInCEP() || hostChecked) {
+      return Promise.resolve(true);
+    }
+    if (hostLoadPromise) {
+      return hostLoadPromise;
+    }
+
+    var extPath = csInterface.getSystemPath(SystemPath.EXTENSION);
+    var jsxPath = extPath
+      ? (extPath.replace(/\\/g, "/") + "/host/index.jsx").replace(/'/g, "\\'")
+      : "";
+
+    var loaderScript = jsxPath
+      ? "(function(){ if (typeof CSVTableVisualizer === 'undefined') { $.evalFile('" + jsxPath + "'); } return (typeof CSVTableVisualizer !== 'undefined') ? 'OK' : 'FAIL'; })()"
+      : "(typeof CSVTableVisualizer !== 'undefined') ? 'OK' : 'FAIL'";
+
+    hostLoadPromise = runSerializedEval(loaderScript).then(function (res) {
+      hostLoadPromise = null;
+      if (res === "OK") {
+        hostChecked = true;
+        return true;
+      }
+      return false;
+    });
+    return hostLoadPromise;
+  }
+
   function callHost(method, payload) {
-    return ensureHostLoaded().then(function () {
-      return new Promise(function (resolve) {
-        if (!csInterface.isInCEP()) {
-          resolve({ ok: false, message: "Mode preview browser (After Effects tidak terdeteksi)." });
-          return;
+    if (!csInterface.isInCEP()) {
+      return Promise.resolve({ ok: false, message: "Mode preview browser (After Effects tidak terdeteksi)." });
+    }
+
+    return ensureHostLoaded().then(function (loaded) {
+      if (!loaded) {
+        return { ok: false, message: "ExtendScript tidak merespons. Pastikan tidak ada dialog modal terbuka di AE." };
+      }
+
+      var expr =
+        payload === undefined
+          ? "CSVTableVisualizer." + method + "()"
+          : 'CSVTableVisualizer.' + method + '("' + encodeURIComponent(JSON.stringify(payload)) + '")';
+
+      return runSerializedEval(expr).then(function (raw) {
+        if (!raw || raw === "EvalScript error.") {
+          return { ok: false, message: "ExtendScript tidak merespons. Pastikan project AE aktif." };
         }
-
-        var expr =
-          payload === undefined
-            ? "CSVTableVisualizer." + method + "()"
-            : 'CSVTableVisualizer.' + method + '("' + encodeURIComponent(JSON.stringify(payload)) + '")';
-
-        csInterface.evalScript(expr, function (raw) {
-          if (!raw || raw === "EvalScript error.") {
-            resolve({ ok: false, message: "ExtendScript tidak merespons. Pastikan project AE aktif." });
-            return;
-          }
-          try {
-            resolve(JSON.parse(raw));
-          } catch (e) {
-            resolve({ ok: false, message: "Respon host tidak valid: " + raw });
-          }
-        });
+        try {
+          return JSON.parse(raw);
+        } catch (e) {
+          return { ok: false, message: "Respon host tidak valid: " + raw };
+        }
       });
     });
   }
@@ -1995,22 +2019,46 @@
     updateIndicatorActionButton();
   }
 
-  async function syncOnPanelFocus() {
-    if (state.busy || state.isAdjustingControl) return;
-    var now = Date.now();
-    if (now - state.lastSyncTs < 280) return;
-    state.lastSyncTs = now;
+  var syncInFlight = false;
+  var focusSyncTimer = null;
 
-    var res = await callHost("getAppState");
-    if (!res.ok) return;
-    applyAppStateSnapshot(res);
+  async function syncOnPanelFocus() {
+    if (state.busy || state.isAdjustingControl || (cpState && cpState.sampling) || syncInFlight) return;
+    var now = Date.now();
+    if (now - state.lastSyncTs < 350) return;
+    state.lastSyncTs = now;
+    syncInFlight = true;
+    try {
+      var res = await callHost("getAppState");
+      if (res && res.ok) {
+        applyAppStateSnapshot(res);
+      }
+    } finally {
+      syncInFlight = false;
+    }
+  }
+
+  function scheduleFocusSync(delayMs) {
+    if (focusSyncTimer) clearTimeout(focusSyncTimer);
+    focusSyncTimer = setTimeout(function () {
+      focusSyncTimer = null;
+      if (typeof document.hasFocus === "function" && !document.hasFocus()) return;
+      syncOnPanelFocus();
+    }, delayMs || 100);
   }
 
   // ── Actions ──
   async function browseCSV() {
+    if (state.busy) return;
+    state.busy = true;
     setStatus("Membuka dialog file CSV...", "working");
-    var res = await callHost("browseCSV", { maxRows: state.maxRows, maxXLabels: state.maxXLabels });
-    if (res.cancelled) {
+    var res;
+    try {
+      res = await callHost("browseCSV", { maxRows: state.maxRows, maxXLabels: state.maxXLabels });
+    } finally {
+      state.busy = false;
+    }
+    if (!res || res.cancelled) {
       setStatus("Pemilihan file dibatalkan.", "idle");
       return;
     }
@@ -3117,9 +3165,14 @@
     // Theme changes from After Effects
     csInterface.addEventListener(CSInterface.THEME_COLOR_CHANGED_EVENT, syncHostTheme);
 
-    // Active Comp detection ONLY via mouse enter & panel focus triggers (no polling!)
-    document.documentElement.addEventListener("mouseenter", syncOnPanelFocus);
-    window.addEventListener("focus", syncOnPanelFocus);
+    // Active Comp detection ONLY when panel actually receives OS focus or click
+    // (never fires while an AE modal dialog like Home Screen / Comp Settings / File Open is waiting!)
+    window.addEventListener("focus", function () {
+      scheduleFocusSync(120);
+    });
+    document.addEventListener("pointerdown", function () {
+      scheduleFocusSync(40);
+    }, true);
   }
 
   // ── Vertical Resizer for Docked Daftar Komposisi Panel ──
@@ -3893,7 +3946,7 @@
     updateIndicatorPreview();
     updateTrackingUI(false);
     bindEvents();
-    syncOnPanelFocus();
+    scheduleFocusSync(450);
   }
 
   init();
