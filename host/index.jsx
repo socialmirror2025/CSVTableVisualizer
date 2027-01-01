@@ -10,6 +10,7 @@ $.global.CSVTableVisualizer = (function () {
   var AUTO_SKIP_THRESHOLD = 24;
   var MAX_AUTO_X_LABELS = 12;
   var MAX_MULTI_SERIES = 6;
+  var CHART_INTRO_DUR = 0.8;
   var SERIES_PALETTE = [
     [64, 196, 255],   // Series 1: Cyan (#40C4FF)
     [255, 138, 76],   // Series 2: Coral Orange (#FF8A4C)
@@ -807,6 +808,28 @@ $.global.CSVTableVisualizer = (function () {
     };
   }
 
+  function getChartStartTime(comp, meta) {
+    if (meta && typeof meta.chartStart === "number" && !isNaN(meta.chartStart) && meta.chartStart >= 0) {
+      return meta.chartStart;
+    }
+    try {
+      if (comp && layerExists(comp, "Line_Chart")) {
+        var endProp = comp
+          .layer("Line_Chart")
+          .property("Contents")
+          .property("Line")
+          .property("Contents")
+          .property("ADBE Vector Filter - Trim")
+          .property("End");
+        if (endProp && endProp.numKeys >= 2) {
+          var t1 = endProp.keyTime(1);
+          if (typeof t1 === "number" && !isNaN(t1) && t1 >= 0) return t1;
+        }
+      }
+    } catch (e) {}
+    return 0;
+  }
+
   function getChartAnimDuration(comp, meta) {
     if (meta && typeof meta.durAnim === "number" && !isNaN(meta.durAnim) && meta.durAnim > 0) {
       return meta.durAnim;
@@ -821,12 +844,18 @@ $.global.CSVTableVisualizer = (function () {
           .property("ADBE Vector Filter - Trim")
           .property("End");
         if (endProp && endProp.numKeys >= 2) {
+          var t1 = endProp.keyTime(1);
           var t2 = endProp.keyTime(2);
-          if (typeof t2 === "number" && !isNaN(t2) && t2 > 0) return t2;
+          var diff = t2 - ((typeof t1 === "number" && !isNaN(t1) && t1 >= 0) ? t1 : 0);
+          if (typeof diff === "number" && !isNaN(diff) && diff > 0) return diff;
         }
       }
     } catch (e) {}
     return 4;
+  }
+
+  function getChartEndTime(comp, meta) {
+    return getChartStartTime(comp, meta) + getChartAnimDuration(comp, meta);
   }
 
   function listCallouts(comp) {
@@ -894,10 +923,12 @@ $.global.CSVTableVisualizer = (function () {
 
   function resolveDotCursorIndex(comp, dataLen, meta) {
     if (!comp || dataLen < 2) return -1;
+    var tChartStart = getChartStartTime(comp, meta || {});
     var durAnim = getChartAnimDuration(comp, meta || {});
-    var t = (typeof comp.time === "number" && !isNaN(comp.time)) ? comp.time : durAnim;
-    if (t >= durAnim - 1e-4) return dataLen - 1;
-    if (t <= 1e-4) return 0;
+    var tChartEnd = tChartStart + durAnim;
+    var t = (typeof comp.time === "number" && !isNaN(comp.time)) ? comp.time : tChartEnd;
+    if (t >= tChartEnd - 1e-4) return dataLen - 1;
+    if (t <= tChartStart + 1e-4) return 0;
 
     var frac = NaN;
     try {
@@ -936,7 +967,7 @@ $.global.CSVTableVisualizer = (function () {
     } catch (eDot) {}
 
     if (isNaN(frac)) {
-      var tNorm = Math.min(1, Math.max(0, durAnim > 0 ? (t / durAnim) : 1));
+      var tNorm = Math.min(1, Math.max(0, durAnim > 0 ? ((t - tChartStart) / durAnim) : 1));
       frac = tNorm * tNorm * (3 - 2 * tNorm);
     }
 
@@ -1980,6 +2011,13 @@ $.global.CSVTableVisualizer = (function () {
       fxOp.name = "Grid Opacity";
       fxOp.property("Slider").setValue(20);
     }
+
+    var fxIntro = getEffectSafe(ctrlLayer, "Grid Intro Anim");
+    if (!fxIntro) {
+      fxIntro = ctrlLayer.property("Effects").addProperty("ADBE Checkbox Control");
+      fxIntro.name = "Grid Intro Anim";
+      fxIntro.property("Checkbox").setValue(1);
+    }
   }
 
   function applyGridStrokeExpressions(strokeProp, isBaseline) {
@@ -2220,6 +2258,7 @@ $.global.CSVTableVisualizer = (function () {
       gridColor: readColor("Grid Color", "#808080"),
       gridStrokeWidth: readSlider("Grid Stroke Width", 1),
       gridOpacity: readSlider("Grid Opacity", 20),
+      gridIntroAnim: readCheckbox("Grid Intro Anim", getChartStartTime(comp, metaRead) > 0),
       hasIndicator: layerExists(comp, "Value_Indikator"),
       indicatorVisible: layerExists(comp, "Value_Indikator") ? !!comp.layer("Value_Indikator").enabled : false,
       indicatorAlign: Math.round(readSlider("Indicator Align", 1)),
@@ -2349,6 +2388,9 @@ $.global.CSVTableVisualizer = (function () {
       var newAnchor = [rect.left + rect.width, rect.top + rect.height / 2];
       txtLayer.property("Transform").property("Anchor Point").setValue(newAnchor);
 
+      var yIntroStart = 0.15 + (g / Math.max(1, bounds.gridRows)) * 0.25;
+      var yIntroEnd = yIntroStart + 0.32;
+
       txtLayer.property("Transform").property("Position").setValue([m.yLabelX, yAbs]);
       txtLayer.property("Transform").property("Position").expression =
         "try {\n" +
@@ -2359,8 +2401,13 @@ $.global.CSVTableVisualizer = (function () {
         "    thisComp.layer('Chart_Mover');\n" +
         "    _x = _ctrl.effect('Y Label Track X')('Slider');\n" +
         "} catch(eTrack) {}\n" +
-        "[_x, _y];\n" +
+        "var _introOn = 1;\n" +
+        "try { _introOn = (_ctrl.effect('Grid Intro Anim')('Checkbox') == 1) ? 1 : 0; } catch(eIn) {}\n" +
+        "var _slideX = _introOn ? easeOut(time, " + yIntroStart.toFixed(3) + ", " + yIntroEnd.toFixed(3) + ", -14, 0) : 0;\n" +
+        "[_x + _slideX, _y];\n" +
         "} catch(e) { value; }";
+      txtLayer.property("Transform").property("Opacity").expression =
+        "try { (thisComp.layer('Control').effect('Grid Intro Anim')('Checkbox') == 1) ? easeOut(time, " + yIntroStart.toFixed(3) + ", " + yIntroEnd.toFixed(3) + ", 0, 100) : 100; } catch(e) { 100; }";
       txtLayer.property("Transform").property("Scale").expression =
         "var s = thisComp.layer('Control').effect('Y Label Size')('Slider');\n[s, s];";
       applyTextColorEffect(txtLayer);
@@ -2415,12 +2462,20 @@ $.global.CSVTableVisualizer = (function () {
         txtLayer.property("Transform").property("Position").setValue([x, m.yBaseAbs + 26]);
       }
 
+      var xIntroStart = 0.18 + (p / Math.max(1, pickedIndices.length - 1)) * 0.30;
+      var xIntroEnd = xIntroStart + 0.30;
+
       txtLayer.property("Transform").property("Position").expression =
         "try {\n" +
         MARGIN_EXPR_HEADER +
         "var _x = _cStart + (" + frac.toFixed(6) + ") * _cW;\n" +
-        "[_x, _yBot + 26];\n" +
+        "var _introOn = 1;\n" +
+        "try { _introOn = (_ctrl.effect('Grid Intro Anim')('Checkbox') == 1) ? 1 : 0; } catch(eIn) {}\n" +
+        "var _slideY = _introOn ? easeOut(time, " + xIntroStart.toFixed(3) + ", " + xIntroEnd.toFixed(3) + ", 12, 0) : 0;\n" +
+        "[_x, _yBot + 26 + _slideY];\n" +
         "} catch(e) { value; }";
+      txtLayer.property("Transform").property("Opacity").expression =
+        "try { (thisComp.layer('Control').effect('Grid Intro Anim')('Checkbox') == 1) ? easeOut(time, " + xIntroStart.toFixed(3) + ", " + xIntroEnd.toFixed(3) + ", 0, 100) : 100; } catch(e) { 100; }";
       txtLayer.property("Transform").property("Scale").expression =
         "var s = thisComp.layer('Control').effect('X Label Size')('Slider');\n[s, s];";
       applyTextColorEffect(txtLayer);
@@ -2467,6 +2522,23 @@ $.global.CSVTableVisualizer = (function () {
     bStroke.property("Opacity").setValue(100);
     applyGridStrokeExpressions(bStroke, true);
 
+    var gridIntroTrimExpr =
+      "try { (thisComp.layer('Control').effect('Grid Intro Anim')('Checkbox') == 1) ? value : 100; } catch(e) { value; }";
+
+    var bTrim = baseContents.addProperty("ADBE Vector Filter - Trim");
+    bTrim.property("Start").setValue(0);
+    bTrim.property("End").setValue(0);
+    bTrim.property("End").setValueAtTime(0, 0);
+    bTrim.property("End").setValueAtTime(0.45, 100);
+    bTrim.property("End").expression = gridIntroTrimExpr;
+    for (var bk = 1; bk <= bTrim.property("End").numKeys; bk++) {
+      bTrim.property("End").setTemporalEaseAtKey(
+        bk,
+        [new KeyframeEase(0, 75)],
+        [new KeyframeEase(0, 33)]
+      );
+    }
+
     // 2. Grid_Horizontal group (all horizontal Y grid lines sharing 1 clean Stroke)
     var hGrp = rootContents.addProperty("ADBE Vector Group");
     hGrp.name = "Grid_Horizontal";
@@ -2497,6 +2569,20 @@ $.global.CSVTableVisualizer = (function () {
     hStroke.property("Stroke Width").setValue(1);
     hStroke.property("Opacity").setValue(20);
     applyGridStrokeExpressions(hStroke, false);
+
+    var hTrim = hContents.addProperty("ADBE Vector Filter - Trim");
+    hTrim.property("Start").setValue(0);
+    hTrim.property("End").setValue(0);
+    hTrim.property("End").setValueAtTime(0.10, 0);
+    hTrim.property("End").setValueAtTime(0.65, 100);
+    hTrim.property("End").expression = gridIntroTrimExpr;
+    for (var hk = 1; hk <= hTrim.property("End").numKeys; hk++) {
+      hTrim.property("End").setTemporalEaseAtKey(
+        hk,
+        [new KeyframeEase(0, 75)],
+        [new KeyframeEase(0, 33)]
+      );
+    }
 
     // 3. Grid_Vertical group (all vertical X grid lines sharing 1 clean Stroke, synced to Chart_Mover when Tracking is ON)
     var vGrp = rootContents.addProperty("ADBE Vector Group");
@@ -2533,6 +2619,20 @@ $.global.CSVTableVisualizer = (function () {
     vStroke.property("Opacity").setValue(20);
     applyGridStrokeExpressions(vStroke, false);
 
+    var vTrim = vContents.addProperty("ADBE Vector Filter - Trim");
+    vTrim.property("Start").setValue(0);
+    vTrim.property("End").setValue(0);
+    vTrim.property("End").setValueAtTime(0.18, 0);
+    vTrim.property("End").setValueAtTime(0.72, 100);
+    vTrim.property("End").expression = gridIntroTrimExpr;
+    for (var vk = 1; vk <= vTrim.property("End").numKeys; vk++) {
+      vTrim.property("End").setTemporalEaseAtKey(
+        vk,
+        [new KeyframeEase(0, 75)],
+        [new KeyframeEase(0, 33)]
+      );
+    }
+
     gridLayer = collapseShapeLayer(gridLayer, "Grid_Lines", null, null);
 
     if (layerExists(comp, "Background")) {
@@ -2544,9 +2644,10 @@ $.global.CSVTableVisualizer = (function () {
     return gridLayer;
   }
 
-  function buildTrackingHLine(comp) {
+  function buildTrackingHLine(comp, startTime) {
     removeLayersWithPrefix(comp, "Tracking_HLine");
 
+    var tStart = (typeof startTime === "number" && !isNaN(startTime) && startTime >= 0) ? startTime : CHART_INTRO_DUR;
     var halfW = comp.width / 2;
     var hLayer = comp.layers.addShape();
     hLayer.name = "Tracking_HLine";
@@ -2621,11 +2722,13 @@ $.global.CSVTableVisualizer = (function () {
       "    }\n" +
       "}";
 
-    // Controlled by Control -> Tracking H-Line checkbox (55% opacity when ON, 0% when OFF)
+    // Controlled by Control -> Tracking H-Line checkbox (fades in to 55% when chart build starts; 0% when OFF)
     hLayer.property("Transform").property("Opacity").expression =
       "try {\n" +
       "    var on = thisComp.layer('Control').effect('Tracking H-Line')('Checkbox');\n" +
-      "    (on == 1) ? 55 : 0;\n" +
+      (tStart > 0
+        ? "    (on == 1) ? easeOut(time, " + tStart.toFixed(3) + ", " + (tStart + 0.2).toFixed(3) + ", 0, 55) : 0;\n"
+        : "    (on == 1) ? 55 : 0;\n") +
       "} catch(e) {\n" +
       "    0;\n" +
       "}";
@@ -2799,8 +2902,9 @@ $.global.CSVTableVisualizer = (function () {
     createRefLineAndLabel("Low_Line", "Low_Label", "LOW  " + formatCurrency(minVal, yDec), minRatio, "Low Color");
   }
 
-  function buildLineChartSingleSeries(comp, data, duration, bounds, seriesIdx) {
+  function buildLineChartSingleSeries(comp, data, duration, bounds, seriesIdx, startTime) {
     var isPrimary = !seriesIdx || seriesIdx === 0;
+    var tStart = (typeof startTime === "number" && !isNaN(startTime) && startTime >= 0) ? startTime : CHART_INTRO_DUR;
     var lineName = isPrimary ? "Line_Chart" : ("Line_Chart_S" + (seriesIdx + 1));
     var fillName = isPrimary ? "Line_Fill" : ("Line_Fill_S" + (seriesIdx + 1));
     var strokeColorExpr = isPrimary
@@ -2863,8 +2967,8 @@ $.global.CSVTableVisualizer = (function () {
     var trim = grp.property("Contents").addProperty("ADBE Vector Filter - Trim");
     trim.property("Start").setValue(0);
     trim.property("End").setValue(0);
-    trim.property("End").setValueAtTime(0, 0);
-    trim.property("End").setValueAtTime(duration, 100);
+    trim.property("End").setValueAtTime(tStart, 0);
+    trim.property("End").setValueAtTime(tStart + duration, 100);
 
     for (var k = 1; k <= trim.property("End").numKeys; k++) {
       trim.property("End").setTemporalEaseAtKey(
@@ -2874,20 +2978,26 @@ $.global.CSVTableVisualizer = (function () {
       );
     }
 
+    // Hide round-capped 0-length stroke dot cleanly before chart build begins (when intro is active)
+    if (tStart > 0) {
+      shapeLayer.property("Transform").property("Opacity").expression =
+        "try { (content('Line').content('Trim Paths 1').end <= 0.001) ? 0 : 100; } catch(e) { 100; }";
+    }
+
     buildLineFillSingleSeries(comp, data, bounds, yRatios, pts, lineName, fillName, fillColorExpr);
   }
 
-  function buildLineChart(comp, data, duration, bounds) {
+  function buildLineChart(comp, data, duration, bounds, startTime) {
     removeLayersWithPrefix(comp, "Line_Chart");
     removeLayersWithPrefix(comp, "Line_Fill");
-    buildLineChartSingleSeries(comp, data, duration, bounds, 0);
+    buildLineChartSingleSeries(comp, data, duration, bounds, 0, startTime);
   }
 
-  function buildLineChartMulti(comp, seriesList, duration, bounds) {
+  function buildLineChartMulti(comp, seriesList, duration, bounds, startTime) {
     removeLayersWithPrefix(comp, "Line_Chart");
     removeLayersWithPrefix(comp, "Line_Fill");
     for (var s = 0; s < seriesList.length; s++) {
-      buildLineChartSingleSeries(comp, seriesList[s].data, duration, bounds, s);
+      buildLineChartSingleSeries(comp, seriesList[s].data, duration, bounds, s, startTime);
     }
   }
 
@@ -3020,8 +3130,9 @@ $.global.CSVTableVisualizer = (function () {
 
   // Unified single ShapeLayer per series ("Bar_Chart", "Bar_Chart_S2", ...)
   // Automatically groups bars side-by-side when totalSeries >= 2
-  function buildBarChartSingleSeries(comp, data, duration, bounds, seriesIdx, totalSeries) {
+  function buildBarChartSingleSeries(comp, data, duration, bounds, seriesIdx, totalSeries, startTime) {
     var isPrimary = !seriesIdx || seriesIdx === 0;
+    var tStart = (typeof startTime === "number" && !isNaN(startTime) && startTime >= 0) ? startTime : CHART_INTRO_DUR;
     var barName = isPrimary ? "Bar_Chart" : ("Bar_Chart_S" + (seriesIdx + 1));
     var colorExpr = isPrimary
       ? "thisComp.layer('Control').effect('Bar color')('Color');"
@@ -3098,7 +3209,7 @@ $.global.CSVTableVisualizer = (function () {
         }
 
         var scProp = grpTransform.property("Scale");
-        var delay = (i / Math.max(1, data.length - 1)) * maxDelay;
+        var delay = tStart + (i / Math.max(1, data.length - 1)) * maxDelay;
         var growEnd = delay + growDuration;
 
         scProp.setValueAtTime(delay, [100, 0]);
@@ -3123,20 +3234,21 @@ $.global.CSVTableVisualizer = (function () {
     collapseShapeLayer(shapeLayer, barName, null, null);
   }
 
-  function buildBarChart(comp, data, duration, bounds) {
+  function buildBarChart(comp, data, duration, bounds, startTime) {
     removeLayersWithPrefix(comp, "Bar_");
-    buildBarChartSingleSeries(comp, data, duration, bounds, 0, 1);
+    buildBarChartSingleSeries(comp, data, duration, bounds, 0, 1, startTime);
   }
 
-  function buildBarChartMulti(comp, seriesList, duration, bounds) {
+  function buildBarChartMulti(comp, seriesList, duration, bounds, startTime) {
     removeLayersWithPrefix(comp, "Bar_");
     for (var s = 0; s < seriesList.length; s++) {
-      buildBarChartSingleSeries(comp, seriesList[s].data, duration, bounds, s, seriesList.length);
+      buildBarChartSingleSeries(comp, seriesList[s].data, duration, bounds, s, seriesList.length, startTime);
     }
   }
 
-  function buildDotChartSingleSeries(comp, data, duration, bounds, maxXLabels, seriesIdx) {
+  function buildDotChartSingleSeries(comp, data, duration, bounds, maxXLabels, seriesIdx, startTime) {
     var isPrimary = !seriesIdx || seriesIdx === 0;
+    var tStart = (typeof startTime === "number" && !isNaN(startTime) && startTime >= 0) ? startTime : CHART_INTRO_DUR;
     var dotName = isPrimary ? "Dot_Cursor" : ("Dot_Cursor_S" + (seriesIdx + 1));
     var trailPrefix = isPrimary ? "Trail_" : ("Trail_S" + (seriesIdx + 1) + "_");
     var lineTargetName = isPrimary ? "Line_Chart" : ("Line_Chart_S" + (seriesIdx + 1));
@@ -3177,8 +3289,9 @@ $.global.CSVTableVisualizer = (function () {
       "} catch(err) {\n" +
       MARGIN_EXPR_HEADER +
       "    var ratios = " + yRatiosStr + ";\n" +
+      "    var tStart = " + tStart.toFixed(3) + ";\n" +
       "    var dur = " + duration + ";\n" +
-      "    var tNorm = Math.min(1, Math.max(0, time / dur));\n" +
+      "    var tNorm = Math.min(1, Math.max(0, (time - tStart) / dur));\n" +
       "    var prog = tNorm * tNorm * (3 - 2 * tNorm);\n" +
       "    var idxF = prog * (ratios.length - 1);\n" +
       "    var i0 = Math.floor(idxF);\n" +
@@ -3187,6 +3300,11 @@ $.global.CSVTableVisualizer = (function () {
       "    var yr = ratios[i0] + (ratios[i1] - ratios[i0]) * f;\n" +
       "    [_cStart + prog * _cW, _yBot - yr * _yH];\n" +
       "}";
+
+    if (tStart > 0) {
+      dotLayer.property("Transform").property("Opacity").expression =
+        "easeOut(time, " + tStart.toFixed(3) + ", " + (tStart + 0.15).toFixed(3) + ", 0, 100);";
+    }
 
     var trailIndices = getXAxisIndices(data.length, maxXLabels);
 
@@ -3227,28 +3345,31 @@ $.global.CSVTableVisualizer = (function () {
         "    var pathProp = targetLayer.content('Line').content('Path 1').path;\n" +
         "    var pt = pathProp.pointOnPath(trimEnd / 100);\n" +
         "    var xLoc = (_cStart + (" + frac.toFixed(6) + ") * _cW) - _ax;\n" +
-        "    (pt[0] >= xLoc - 0.5) ? 50 : 0;\n" +
+        "    var _introOn = 0;\n" +
+        "    try { _introOn = (_ctrl.effect('Grid Intro Anim')('Checkbox') == 1) ? 1 : 0; } catch(eIn) {}\n" +
+        "    ((!_introOn || trimEnd > 0.001) && pt[0] >= xLoc - 0.5) ? 50 : 0;\n" +
         "} catch(err) {\n" +
+        "    var tStart = " + tStart.toFixed(3) + ";\n" +
         "    var dur = " + duration + ";\n" +
-        "    var tNorm = Math.min(1, Math.max(0, time / dur));\n" +
+        "    var tNorm = Math.min(1, Math.max(0, (time - tStart) / dur));\n" +
         "    var prog = tNorm * tNorm * (3 - 2 * tNorm);\n" +
-        "    (prog * " + Math.max(1, data.length - 1) + " >= " + i + ") ? 50 : 0;\n" +
+        "    (time >= tStart && prog * " + Math.max(1, data.length - 1) + " >= " + i + ") ? 50 : 0;\n" +
         "}";
     }
   }
 
-  function buildDotChart(comp, data, duration, bounds, maxXLabels) {
+  function buildDotChart(comp, data, duration, bounds, maxXLabels, startTime) {
     removeLayersWithPrefix(comp, "Dot_Cursor");
     removeLayersWithPrefix(comp, "Trail_");
-    buildDotChartSingleSeries(comp, data, duration, bounds, maxXLabels, 0);
+    buildDotChartSingleSeries(comp, data, duration, bounds, maxXLabels, 0, startTime);
     pruneOrphanedCallouts(comp, data.length);
   }
 
-  function buildDotChartMulti(comp, seriesList, duration, bounds, maxXLabels) {
+  function buildDotChartMulti(comp, seriesList, duration, bounds, maxXLabels, startTime) {
     removeLayersWithPrefix(comp, "Dot_Cursor");
     removeLayersWithPrefix(comp, "Trail_");
     for (var s = 0; s < seriesList.length; s++) {
-      buildDotChartSingleSeries(comp, seriesList[s].data, duration, bounds, maxXLabels, s);
+      buildDotChartSingleSeries(comp, seriesList[s].data, duration, bounds, maxXLabels, s, startTime);
     }
     if (seriesList.length > 0) {
       pruneOrphanedCallouts(comp, seriesList[0].data.length);
@@ -3681,8 +3802,9 @@ $.global.CSVTableVisualizer = (function () {
     return "";
   }
 
-  function buildValueIndikatorManual(comp, data, duration, prefix, suffix, numDecimals, preferredFont) {
+  function buildValueIndikatorManual(comp, data, duration, prefix, suffix, numDecimals, preferredFont, startTime) {
     var activeFont = resolveActiveCompFont(comp, preferredFont);
+    var tStart = (typeof startTime === "number" && !isNaN(startTime) && startTime >= 0) ? startTime : CHART_INTRO_DUR;
     removeLayersWithPrefix(comp, "Value_Indikator");
 
     var m = getLayoutMetrics(comp);
@@ -3755,8 +3877,9 @@ $.global.CSVTableVisualizer = (function () {
       "    if (progress < 0) progress = 0;\n" +
       "    if (progress > 1) progress = 1;\n" +
       "} catch(err) {\n" +
+      "    var tStart = " + tStart.toFixed(3) + ";\n" +
       "    var dur = " + duration + ";\n" +
-      "    var tNorm = Math.min(1, Math.max(0, time / dur));\n" +
+      "    var tNorm = Math.min(1, Math.max(0, (time - tStart) / dur));\n" +
       "    progress = tNorm * tNorm * (3 - 2 * tNorm);\n" +
       "}\n" +
       "var csvData = " + dataArrayString + ";\n" +
@@ -3787,6 +3910,10 @@ $.global.CSVTableVisualizer = (function () {
     }
     tagLayer.property("Transform").property("Scale").expression =
       "try { var s = thisComp.layer('Control').effect('Indicator Size')('Slider'); [s, s]; } catch(e) { value; }";
+    if (tStart > 0) {
+      tagLayer.property("Transform").property("Opacity").expression =
+        "easeOut(time, " + tStart.toFixed(3) + ", " + (tStart + 0.2).toFixed(3) + ", 0, 100);";
+    }
 
     // Real ShapeLayer background box parented to Value_Indikator
     // Explicitly reset Scale to [100, 100] AFTER parenting so AE doesn't counter-scale when Indicator Size != 100%
@@ -3797,6 +3924,8 @@ $.global.CSVTableVisualizer = (function () {
     bgLayer.property("Transform").property("Position").setValue([0, 0]);
     bgLayer.property("Transform").property("Scale").setValue([100, 100]);
     bgLayer.property("Transform").property("Rotation").setValue(0);
+    bgLayer.property("Transform").property("Opacity").expression =
+      "try { thisComp.layer('Value_Indikator').transform.opacity; } catch(e) { 100; }";
 
     var bgContents = bgLayer.property("Contents");
     var bgGroup = bgContents.addProperty("ADBE Vector Group");
@@ -3817,15 +3946,16 @@ $.global.CSVTableVisualizer = (function () {
     buildIndicatorBgExpressions(bgLayer, maxRect.width, maxRect.height, maxRect.top);
   }
 
-  function buildValueIndikatorMulti(comp, seriesList, duration, prefix, suffix, numDecimals, preferredFont) {
+  function buildValueIndikatorMulti(comp, seriesList, duration, prefix, suffix, numDecimals, preferredFont, startTime) {
     if (!seriesList || seriesList.length <= 1) {
       if (seriesList && seriesList.length === 1) {
-        buildValueIndikatorManual(comp, seriesList[0].data, duration, prefix, suffix, numDecimals, preferredFont);
+        buildValueIndikatorManual(comp, seriesList[0].data, duration, prefix, suffix, numDecimals, preferredFont, startTime);
       }
       return;
     }
 
     var activeFont = resolveActiveCompFont(comp, preferredFont);
+    var tStart = (typeof startTime === "number" && !isNaN(startTime) && startTime >= 0) ? startTime : CHART_INTRO_DUR;
     removeLayersWithPrefix(comp, "Value_Indikator");
 
     var m = getLayoutMetrics(comp);
@@ -3910,8 +4040,9 @@ $.global.CSVTableVisualizer = (function () {
       "        if (_prog < 0) _prog = 0;\n" +
       "        if (_prog > 1) _prog = 1;\n" +
       "    } catch(err) {\n" +
+      "        var _ts = " + tStart.toFixed(3) + ";\n" +
       "        var _dur = " + duration + ";\n" +
-      "        var _tn = Math.min(1, Math.max(0, time / _dur));\n" +
+      "        var _tn = Math.min(1, Math.max(0, (time - _ts) / _dur));\n" +
       "        _prog = _tn * _tn * (3 - 2 * _tn);\n" +
       "    }\n" +
       "    var _v = _sr.vals;\n" +
@@ -3943,6 +4074,10 @@ $.global.CSVTableVisualizer = (function () {
     }
     tagLayer.property("Transform").property("Scale").expression =
       "try { var s = thisComp.layer('Control').effect('Indicator Size')('Slider'); [s, s]; } catch(e) { value; }";
+    if (tStart > 0) {
+      tagLayer.property("Transform").property("Opacity").expression =
+        "easeOut(time, " + tStart.toFixed(3) + ", " + (tStart + 0.2).toFixed(3) + ", 0, 100);";
+    }
 
     var bgLayer = comp.layers.addShape();
     bgLayer.name = "Value_Indikator_BG";
@@ -3951,6 +4086,8 @@ $.global.CSVTableVisualizer = (function () {
     bgLayer.property("Transform").property("Position").setValue([0, 0]);
     bgLayer.property("Transform").property("Scale").setValue([100, 100]);
     bgLayer.property("Transform").property("Rotation").setValue(0);
+    bgLayer.property("Transform").property("Opacity").expression =
+      "try { thisComp.layer('Value_Indikator').transform.opacity; } catch(e) { 100; }";
 
     var bgContents = bgLayer.property("Contents");
     var bgGroup = bgContents.addProperty("ADBE Vector Group");
@@ -4072,6 +4209,290 @@ $.global.CSVTableVisualizer = (function () {
     try { lyr.guideLayer = true; } catch (eG) {}
     try { lyr.enabled = !!visible; } catch (eE) {}
     try { lyr.locked = true; } catch (eL) {}
+  }
+
+  function resetTwoKeyEase(prop, t1, v1, t2, v2, inInf, outInf) {
+    if (!prop) return;
+    try {
+      while (prop.numKeys > 0) {
+        prop.removeKey(prop.numKeys);
+      }
+      prop.setValue(v1);
+      prop.setValueAtTime(t1, v1);
+      prop.setValueAtTime(t2, v2);
+      for (var k = 1; k <= prop.numKeys; k++) {
+        prop.setTemporalEaseAtKey(
+          k,
+          [new KeyframeEase(0, inInf)],
+          [new KeyframeEase(0, outInf)]
+        );
+      }
+    } catch (e) {}
+  }
+
+  function shiftKeysByDelta(prop, delta, inInf, outInf) {
+    if (!prop || prop.numKeys === 0 || Math.abs(delta) < 1e-6) return;
+    try {
+      var saved = [];
+      for (var k = 1; k <= prop.numKeys; k++) {
+        saved.push({ t: prop.keyTime(k), v: prop.keyValue(k) });
+      }
+      while (prop.numKeys > 0) {
+        prop.removeKey(prop.numKeys);
+      }
+      for (var i = 0; i < saved.length; i++) {
+        prop.setValueAtTime(Math.max(0, saved[i].t + delta), saved[i].v);
+      }
+      for (var j = 1; j <= prop.numKeys; j++) {
+        prop.setTemporalEaseAtKey(
+          j,
+          [new KeyframeEase(0, inInf)],
+          [new KeyframeEase(0, outInf)]
+        );
+      }
+    } catch (e) {}
+  }
+
+  function replaceEaseOutWindow(expr, t0, t1) {
+    if (!expr) return expr;
+    return String(expr).replace(
+      /easeOut\(\s*time\s*,\s*[-0-9.]+\s*,\s*[-0-9.]+\s*,/g,
+      "easeOut(time, " + t0.toFixed(3) + ", " + t1.toFixed(3) + ","
+    );
+  }
+
+  function ensureGridIntroLinkedOnLegacy(comp) {
+    if (!comp) return;
+    var gridIntroTrimExpr =
+      "try { (thisComp.layer('Control').effect('Grid Intro Anim')('Checkbox') == 1) ? value : 100; } catch(e) { value; }";
+
+    if (layerExists(comp, "Grid_Lines")) {
+      try {
+        var root = comp.layer("Grid_Lines").property("Contents");
+        var defs = [
+          { name: "Baseline", t0: 0, t1: 0.45 },
+          { name: "Grid_Horizontal", t0: 0.10, t1: 0.65 },
+          { name: "Grid_Vertical", t0: 0.18, t1: 0.72 }
+        ];
+        for (var g = 0; g < defs.length; g++) {
+          var grp = null;
+          try { grp = root.property(defs[g].name); } catch (eG) {}
+          if (!grp) continue;
+          var gc = grp.property("Contents");
+          var tr = null;
+          for (var p = 1; p <= gc.numProperties; p++) {
+            var item = gc.property(p);
+            if (item && item.matchName === "ADBE Vector Filter - Trim") {
+              tr = item;
+              break;
+            }
+          }
+          if (!tr) {
+            tr = gc.addProperty("ADBE Vector Filter - Trim");
+            tr.property("Start").setValue(0);
+            resetTwoKeyEase(tr.property("End"), defs[g].t0, 0, defs[g].t1, 100, 75, 33);
+          }
+          if (!tr.property("End").expression || tr.property("End").expression.indexOf("Grid Intro Anim") === -1) {
+            tr.property("End").expression = gridIntroTrimExpr;
+          }
+        }
+      } catch (eGL) {}
+    }
+
+    var yLayers = [];
+    var xLayers = [];
+    for (var i = 1; i <= comp.numLayers; i++) {
+      var lyr = comp.layer(i);
+      if (lyr.name.indexOf("YLabel_") === 0) yLayers.push(lyr);
+      else if (lyr.name.indexOf("XLabel_") === 0 && lyr.name !== "XLabel_Group_Marker") xLayers.push(lyr);
+    }
+
+    for (var yi = 0; yi < yLayers.length; yi++) {
+      var yl = yLayers[yi];
+      var yOp = yl.property("Transform").property("Opacity");
+      if (!yOp.expression || yOp.expression.indexOf("Grid Intro Anim") === -1) {
+        var ys = 0.15 + (yi / Math.max(1, yLayers.length - 1)) * 0.25;
+        var ye = ys + 0.32;
+        yOp.expression =
+          "try { (thisComp.layer('Control').effect('Grid Intro Anim')('Checkbox') == 1) ? easeOut(time, " + ys.toFixed(3) + ", " + ye.toFixed(3) + ", 0, 100) : 100; } catch(e) { 100; }";
+      }
+    }
+
+    for (var xi = 0; xi < xLayers.length; xi++) {
+      var xl = xLayers[xi];
+      var xOp = xl.property("Transform").property("Opacity");
+      if (!xOp.expression || xOp.expression.indexOf("Grid Intro Anim") === -1) {
+        var xs = 0.18 + (xi / Math.max(1, xLayers.length - 1)) * 0.30;
+        var xe = xs + 0.30;
+        xOp.expression =
+          "try { (thisComp.layer('Control').effect('Grid Intro Anim')('Checkbox') == 1) ? easeOut(time, " + xs.toFixed(3) + ", " + xe.toFixed(3) + ", 0, 100) : 100; } catch(e) { 100; }";
+      }
+    }
+  }
+
+  function retimeCompChartStart(comp, oldStart, newStart, durAnim) {
+    if (!comp) return;
+    var delta = newStart - oldStart;
+    if (Math.abs(delta) < 1e-4) return;
+    var newEnd = newStart + durAnim;
+
+    for (var i = 1; i <= comp.numLayers; i++) {
+      var lyr = comp.layer(i);
+      var n = lyr.name;
+
+      // 1. Line_Chart*
+      if (n.indexOf("Line_Chart") === 0) {
+        try {
+          var endProp = lyr
+            .property("Contents")
+            .property("Line")
+            .property("Contents")
+            .property("ADBE Vector Filter - Trim")
+            .property("End");
+          resetTwoKeyEase(endProp, newStart, 0, newEnd, 100, 33, 33);
+        } catch (eL) {}
+        try {
+          var lOp = lyr.property("Transform").property("Opacity");
+          if (newStart > 0) {
+            lOp.expression = "try { (content('Line').content('Trim Paths 1').end <= 0.001) ? 0 : 100; } catch(e) { 100; }";
+          } else {
+            lOp.expression = "";
+            lOp.setValue(100);
+          }
+        } catch (eLO) {}
+      }
+
+      // 2. Bar_Chart*
+      else if (n.indexOf("Bar_") === 0) {
+        try {
+          var bContents = lyr.property("Contents");
+          for (var bi = 1; bi <= bContents.numProperties; bi++) {
+            var bGrp = bContents.property(bi);
+            if (bGrp && bGrp.matchName === "ADBE Vector Group") {
+              shiftKeysByDelta(bGrp.property("Transform").property("Scale"), delta, 33, 33);
+            }
+          }
+        } catch (eB) {}
+      }
+
+      // 3. Dot_Cursor*
+      else if (n.indexOf("Dot_Cursor") === 0) {
+        try {
+          var dPos = lyr.property("Transform").property("Position");
+          if (dPos.expression && dPos.expression.indexOf("var tStart =") !== -1) {
+            dPos.expression = dPos.expression.replace(/var tStart = [-0-9.]+;/g, "var tStart = " + newStart.toFixed(3) + ";");
+          }
+          var dOp = lyr.property("Transform").property("Opacity");
+          if (newStart > 0) {
+            dOp.expression = "easeOut(time, " + newStart.toFixed(3) + ", " + (newStart + 0.15).toFixed(3) + ", 0, 100);";
+          } else {
+            dOp.expression = "";
+            dOp.setValue(100);
+          }
+        } catch (eD) {}
+      }
+
+      // 4. Trail_*
+      else if (n.indexOf("Trail_") === 0) {
+        try {
+          var tOp = lyr.property("Transform").property("Opacity");
+          if (tOp.expression && tOp.expression.indexOf("var tStart =") !== -1) {
+            tOp.expression = tOp.expression.replace(/var tStart = [-0-9.]+;/g, "var tStart = " + newStart.toFixed(3) + ";");
+          }
+        } catch (eT) {}
+      }
+
+      // 5. Tracking_HLine
+      else if (n === "Tracking_HLine") {
+        try {
+          lyr.property("Transform").property("Opacity").expression =
+            "try {\n" +
+            "    var on = thisComp.layer('Control').effect('Tracking H-Line')('Checkbox');\n" +
+            (newStart > 0
+              ? "    (on == 1) ? easeOut(time, " + newStart.toFixed(3) + ", " + (newStart + 0.2).toFixed(3) + ", 0, 55) : 0;\n"
+              : "    (on == 1) ? 55 : 0;\n") +
+            "} catch(e) {\n" +
+            "    0;\n" +
+            "}";
+        } catch (eH) {}
+      }
+
+      // 6. Value_Indikator & BG
+      else if (n === "Value_Indikator") {
+        try {
+          var stProp = lyr.property("Source Text");
+          if (stProp.expression) {
+            stProp.expression = stProp.expression
+              .replace(/var tStart = [-0-9.]+;/g, "var tStart = " + newStart.toFixed(3) + ";")
+              .replace(/var _ts = [-0-9.]+;/g, "var _ts = " + newStart.toFixed(3) + ";");
+          }
+          var vOp = lyr.property("Transform").property("Opacity");
+          if (newStart > 0) {
+            vOp.expression = "easeOut(time, " + newStart.toFixed(3) + ", " + (newStart + 0.2).toFixed(3) + ", 0, 100);";
+          } else {
+            vOp.expression = "";
+            vOp.setValue(100);
+          }
+        } catch (eV) {}
+      }
+
+      // 7. High_Line & Low_Line
+      else if (n === "High_Line" || n === "Low_Line") {
+        try {
+          var hlEnd = lyr
+            .property("Contents")
+            .property("HL_Group")
+            .property("Contents")
+            .property("ADBE Vector Filter - Trim")
+            .property("End");
+          resetTwoKeyEase(hlEnd, newEnd, 0, newEnd + 0.6, 100, 75, 33);
+        } catch (eHL) {}
+      }
+
+      // 8. High_Label & Low_Label
+      else if (n === "High_Label" || n === "Low_Label") {
+        try {
+          var hlPos = lyr.property("Transform").property("Position");
+          if (hlPos.expression) hlPos.expression = replaceEaseOutWindow(hlPos.expression, newEnd + 0.15, newEnd + 0.60);
+          var hlOp = lyr.property("Transform").property("Opacity");
+          if (hlOp.expression) hlOp.expression = replaceEaseOutWindow(hlOp.expression, newEnd + 0.15, newEnd + 0.60);
+        } catch (eHLL) {}
+      }
+
+      // 9. Callout_*_Line, RingA/B, Text
+      else if (/^Callout_(\d+)_Line$/.test(n)) {
+        try {
+          var cEnd = lyr
+            .property("Contents")
+            .property("Callout_Bracket")
+            .property("Contents")
+            .property("ADBE Vector Filter - Trim")
+            .property("End");
+          resetTwoKeyEase(cEnd, newEnd, 0, newEnd + 0.65, 100, 75, 33);
+          if (lyr.comment && lyr.comment.indexOf("{") === 0) {
+            var cm = parseJSON(lyr.comment);
+            if (cm) {
+              cm.durAnim = Number(newEnd.toFixed(4));
+              lyr.comment = stringifyJSON(cm);
+            }
+          }
+        } catch (eCL) {}
+      } else if (/^Callout_(\d+)_Ring[AB]$/.test(n)) {
+        try {
+          var rSc = lyr.property("Transform").property("Scale");
+          if (rSc.expression) rSc.expression = replaceEaseOutWindow(rSc.expression, newEnd, newEnd + 0.35);
+          var rOp = lyr.property("Transform").property("Opacity");
+          if (rOp.expression) rOp.expression = replaceEaseOutWindow(rOp.expression, newEnd, newEnd + 0.25);
+        } catch (eCR) {}
+      } else if (/^Callout_(\d+)_Text$/.test(n)) {
+        try {
+          var cPos = lyr.property("Transform").property("Position");
+          if (cPos.expression) cPos.expression = replaceEaseOutWindow(cPos.expression, newEnd + 0.25, newEnd + 0.70);
+          var cOp = lyr.property("Transform").property("Opacity");
+          if (cOp.expression) cOp.expression = replaceEaseOutWindow(cOp.expression, newEnd + 0.25, newEnd + 0.70);
+        } catch (eCT) {}
+      }
+    }
   }
 
   // ── FUNGSI INTI TRACKING & CENTERING ──
@@ -4578,7 +4999,7 @@ $.global.CSVTableVisualizer = (function () {
             needsRebuild = true;
           }
           if (needsRebuild) {
-            buildTrackingHLine(actC);
+            buildTrackingHLine(actC, getChartStartTime(actC, readBuildMeta(ctrl)));
             organizeLayers(actC);
           }
         }
@@ -4979,6 +5400,66 @@ $.global.CSVTableVisualizer = (function () {
       }
     },
 
+    setGridIntroAnim: function (encodedPayload) {
+      var undoStarted = false;
+      try {
+        var params = decodePayload(encodedPayload);
+        var target = resolveTargetComp();
+        var actC = target.comp;
+        if (!actC) {
+          return stringifyJSON({
+            ok: false,
+            message: target.multiSelected
+              ? "Terpilih lebih dari 1 layer comp plugin. Pilih 1 layer saja."
+              : "Komposisi aktif / layer terpilih bukan hasil generate plugin."
+          });
+        }
+
+        var enabled = !!params.enabled;
+        var ctrl = actC.layer("Control");
+        var meta = readBuildMeta(ctrl);
+        var oldStart = getChartStartTime(actC, meta);
+        var durAnim = getChartAnimDuration(actC, meta);
+        var newStart = enabled ? CHART_INTRO_DUR : 0;
+        var newEnd = newStart + durAnim;
+
+        app.beginUndoGroup("CSVTableVisualizer: Toggle Animasi Intro Grid & Label");
+        undoStarted = true;
+
+        ensureGridStyleEffects(ctrl);
+        getEffectSafe(ctrl, "Grid Intro Anim").property("Checkbox").setValue(enabled ? 1 : 0);
+        ensureGridIntroLinkedOnLegacy(actC);
+
+        if (actC.duration < newEnd) {
+          actC.duration = newEnd;
+        }
+
+        retimeCompChartStart(actC, oldStart, newStart, durAnim);
+
+        meta.gridIntroAnim = enabled;
+        meta.chartStart = newStart;
+        meta.durAnim = durAnim;
+        writeBuildMeta(ctrl, meta);
+
+        app.endUndoGroup();
+        undoStarted = false;
+
+        return stringifyJSON(
+          buildStateSnapshot({
+            durComp: actC.duration,
+            message: enabled
+              ? "Animasi intro Grid & Label X/Y aktif (0.8s sebelum build grafik)."
+              : "Animasi intro Grid & Label X/Y dimatikan (grafik mulai di 0s)."
+          })
+        );
+      } catch (e) {
+        if (undoStarted) {
+          try { app.endUndoGroup(); } catch (err2) {}
+        }
+        return stringifyJSON({ ok: false, message: "Gagal mengubah Animasi Intro Grid & Label: " + e.message });
+      }
+    },
+
     setLineFill: function (encodedPayload) {
       var undoStarted = false;
       try {
@@ -5050,7 +5531,7 @@ $.global.CSVTableVisualizer = (function () {
         fx.property("Checkbox").setValue(enabled ? 1 : 0);
 
         if (!layerExists(actC, "Tracking_HLine")) {
-          buildTrackingHLine(actC);
+          buildTrackingHLine(actC, getChartStartTime(actC, readBuildMeta(ctrl)));
           organizeLayers(actC);
         }
 
@@ -5123,11 +5604,14 @@ $.global.CSVTableVisualizer = (function () {
         }
 
         var compName = trimStr(params.compName) || "Visualisasi_Data";
+        var gridIntroOn = params.gridIntroAnim !== undefined ? !!params.gridIntroAnim : true;
+        var tChartStart = gridIntroOn ? CHART_INTRO_DUR : 0;
         var durAnim = parseFloat(params.durAnim);
         if (isNaN(durAnim) || durAnim <= 0) durAnim = 4;
+        var tChartEnd = tChartStart + durAnim;
         var durComp = parseFloat(params.durComp);
         if (isNaN(durComp) || durComp <= 0) durComp = 6;
-        if (durComp < durAnim) durComp = durAnim;
+        if (durComp < tChartEnd) durComp = tChartEnd;
 
         var fps = parseFloat(params.fps);
         if (isNaN(fps) || fps <= 0) fps = 24;
@@ -5175,6 +5659,8 @@ $.global.CSVTableVisualizer = (function () {
         if (seriesList.length > 1) {
           ensureSeriesColorEffects(ctrlLayer, seriesList.length);
         }
+        var fxGridIntro = getEffectSafe(ctrlLayer, "Grid Intro Anim");
+        if (fxGridIntro) fxGridIntro.property("Checkbox").setValue(gridIntroOn ? 1 : 0);
         var meta = readBuildMeta(ctrlLayer);
 
         var seriesNames = [];
@@ -5187,8 +5673,8 @@ $.global.CSVTableVisualizer = (function () {
         for (var xi = 0; xi < xIdxForSig.length; xi++) {
           xLabelNames.push(xIdxForSig[xi] + ":" + data[xIdxForSig[xi]].tanggal);
         }
-        var xSig = dimSig + "|" + data.length + "|" + effectiveMaxX + "|" + xLabelNames.join("|");
-        var ySig = dimSig + "|" + bounds.min + "|" + bounds.max + "|" + bounds.gridRows;
+        var xSig = dimSig + "|i2|" + data.length + "|" + effectiveMaxX + "|" + xLabelNames.join("|");
+        var ySig = dimSig + "|i2|" + bounds.min + "|" + bounds.max + "|" + bounds.gridRows;
 
         addBackground(comp);
         addChartTitle(comp, chartTitle);
@@ -5216,8 +5702,8 @@ $.global.CSVTableVisualizer = (function () {
           ensureGridStyleLinked(comp);
         }
 
-        if (!layerExists(comp, "Tracking_HLine") || meta.dimSig !== dimSig) {
-          buildTrackingHLine(comp);
+        if (!layerExists(comp, "Tracking_HLine") || meta.dimSig !== dimSig || meta.chartStart !== tChartStart) {
+          buildTrackingHLine(comp, tChartStart);
         }
 
         if (!layerExists(comp, "Tracking_Guide_9x16")) {
@@ -5232,10 +5718,10 @@ $.global.CSVTableVisualizer = (function () {
           if (data[hli].nilai < hlMin) hlMin = data[hli].nilai;
           if (data[hli].nilai > hlMax) hlMax = data[hli].nilai;
         }
-        var hlSig = ySig + "|" + hlMin + "|" + hlMax + "|" + durAnim;
+        var hlSig = ySig + "|" + hlMin + "|" + hlMax + "|" + tChartStart + "|" + durAnim;
         var hasHL = layerExists(comp, "High_Line") && layerExists(comp, "Low_Line");
         if (!hasHL || meta.hlSig !== hlSig) {
-          buildHighLowLines(comp, data, bounds, durAnim);
+          buildHighLowLines(comp, data, bounds, tChartEnd);
           meta.hlSig = hlSig;
         }
 
@@ -5246,6 +5732,8 @@ $.global.CSVTableVisualizer = (function () {
         meta.seriesNames = seriesNames;
         meta.maxRows = params.maxRows !== undefined ? params.maxRows : 0;
         meta.maxXLabels = effectiveMaxX;
+        meta.gridIntroAnim = gridIntroOn;
+        meta.chartStart = tChartStart;
         meta.durAnim = durAnim;
         meta.boundsMin = bounds.min;
         meta.boundsMax = bounds.max;
@@ -5255,13 +5743,13 @@ $.global.CSVTableVisualizer = (function () {
         var seriesTag = seriesList.length > 1 ? (" (" + seriesList.length + " series)") : "";
         var msg = "";
         if (mode === "line") {
-          buildLineChartMulti(comp, seriesList, durAnim, bounds);
+          buildLineChartMulti(comp, seriesList, durAnim, bounds, tChartStart);
           msg = "Line Chart" + seriesTag + " berhasil dibuat pada '" + compName + "'.";
         } else if (mode === "bar") {
-          buildBarChartMulti(comp, seriesList, durAnim, bounds);
+          buildBarChartMulti(comp, seriesList, durAnim, bounds, tChartStart);
           msg = "Bar Chart" + seriesTag + " berhasil dibuat pada '" + compName + "'.";
         } else {
-          buildDotChartMulti(comp, seriesList, durAnim, bounds, effectiveMaxX);
+          buildDotChartMulti(comp, seriesList, durAnim, bounds, effectiveMaxX, tChartStart);
           msg = "Dot Chart" + seriesTag + " berhasil ditambahkan ke '" + compName + "'.";
         }
 
@@ -5360,6 +5848,7 @@ $.global.CSVTableVisualizer = (function () {
         if (isNaN(durAnim) || durAnim <= 0) {
           durAnim = getChartAnimDuration(comp, meta);
         }
+        var tChartStart = getChartStartTime(comp, meta);
 
         var prefix = params.prefix !== undefined ? String(params.prefix) : "";
         var suffix = params.suffix !== undefined ? String(params.suffix) : "";
@@ -5374,7 +5863,7 @@ $.global.CSVTableVisualizer = (function () {
         );
         undoStarted = true;
 
-        buildValueIndikatorMulti(comp, seriesList, durAnim, prefix, suffix, numDecimals, params.font);
+        buildValueIndikatorMulti(comp, seriesList, durAnim, prefix, suffix, numDecimals, params.font, tChartStart);
         if (prevIndPos && layerExists(comp, "Value_Indikator")) {
           try {
             comp.layer("Value_Indikator").property("Transform").property("Position").setValue(prevIndPos);
@@ -5468,11 +5957,16 @@ $.global.CSVTableVisualizer = (function () {
           });
         }
 
+        var gridIntroOnUpd = params.gridIntroAnim !== undefined
+          ? !!params.gridIntroAnim
+          : (meta.gridIntroAnim !== undefined ? !!meta.gridIntroAnim : true);
+        var tChartStart = gridIntroOnUpd ? CHART_INTRO_DUR : 0;
         var durAnim = parseFloat(params.durAnim);
         if (isNaN(durAnim) || durAnim <= 0) durAnim = 4;
+        var tChartEnd = tChartStart + durAnim;
         var durComp = parseFloat(params.durComp);
         if (isNaN(durComp) || durComp <= 0) durComp = 6;
-        if (durComp < durAnim) durComp = durAnim;
+        if (durComp < tChartEnd) durComp = tChartEnd;
 
         var fps = parseFloat(params.fps);
         if (isNaN(fps) || fps <= 0) fps = 24;
@@ -5548,6 +6042,8 @@ $.global.CSVTableVisualizer = (function () {
         if (seriesList.length > 1) {
           ensureSeriesColorEffects(ctrlLayer, seriesList.length);
         }
+        var fxGridIntroUpd = getEffectSafe(ctrlLayer, "Grid Intro Anim");
+        if (fxGridIntroUpd) fxGridIntroUpd.property("Checkbox").setValue(gridIntroOnUpd ? 1 : 0);
 
         var seriesNamesUpd = [];
         for (var snu = 0; snu < seriesList.length; snu++) seriesNamesUpd.push(seriesList[snu].name);
@@ -5561,8 +6057,8 @@ $.global.CSVTableVisualizer = (function () {
         for (var xi = 0; xi < xIdxForSig.length; xi++) {
           xLabelNames.push(xIdxForSig[xi] + ":" + data[xIdxForSig[xi]].tanggal);
         }
-        var xSig = dimSig + "|" + data.length + "|" + effectiveMaxX + "|" + xLabelNames.join("|");
-        var ySig = dimSig + "|" + bounds.min + "|" + bounds.max + "|" + bounds.gridRows;
+        var xSig = dimSig + "|i2|" + data.length + "|" + effectiveMaxX + "|" + xLabelNames.join("|");
+        var ySig = dimSig + "|i2|" + bounds.min + "|" + bounds.max + "|" + bounds.gridRows;
 
         addBackground(comp);
         addChartTitle(comp, chartTitle);
@@ -5594,8 +6090,8 @@ $.global.CSVTableVisualizer = (function () {
           ensureGridStyleLinked(comp);
         }
 
-        if (!layerExists(comp, "Tracking_HLine") || meta.dimSig !== dimSig) {
-          buildTrackingHLine(comp);
+        if (!layerExists(comp, "Tracking_HLine") || meta.dimSig !== dimSig || meta.chartStart !== tChartStart) {
+          buildTrackingHLine(comp, tChartStart);
         }
 
         if (!layerExists(comp, "Tracking_Guide_9x16")) {
@@ -5610,10 +6106,10 @@ $.global.CSVTableVisualizer = (function () {
           if (data[hli].nilai < hlMin) hlMin = data[hli].nilai;
           if (data[hli].nilai > hlMax) hlMax = data[hli].nilai;
         }
-        var hlSig = ySig + "|" + hlMin + "|" + hlMax + "|" + durAnim;
+        var hlSig = ySig + "|" + hlMin + "|" + hlMax + "|" + tChartStart + "|" + durAnim;
         var hasHL = layerExists(comp, "High_Line") && layerExists(comp, "Low_Line");
         if (!hasHL || meta.hlSig !== hlSig) {
-          buildHighLowLines(comp, data, bounds, durAnim);
+          buildHighLowLines(comp, data, bounds, tChartEnd);
           meta.hlSig = hlSig;
           rebuiltHL = true;
         }
@@ -5623,7 +6119,7 @@ $.global.CSVTableVisualizer = (function () {
         var anyModeExisted = prevVis.hasLine || prevVis.hasBar || prevVis.hasDot;
 
         if (prevVis.hasLine || (!anyModeExisted && (params.mode || "line") === "line")) {
-          buildLineChartMulti(comp, seriesList, durAnim, bounds);
+          buildLineChartMulti(comp, seriesList, durAnim, bounds, tChartStart);
           if (prevVis.hasLine && !prevVis.lineVisible) {
             for (var li = 1; li <= comp.numLayers; li++) {
               var ln = comp.layer(li).name;
@@ -5636,7 +6132,7 @@ $.global.CSVTableVisualizer = (function () {
         }
 
         if (prevVis.hasBar || (!anyModeExisted && params.mode === "bar")) {
-          buildBarChartMulti(comp, seriesList, durAnim, bounds);
+          buildBarChartMulti(comp, seriesList, durAnim, bounds, tChartStart);
           if (prevVis.hasBar && !prevVis.barVisible) {
             for (var bi = 1; bi <= comp.numLayers; bi++) {
               if (comp.layer(bi).name.indexOf("Bar_") === 0) comp.layer(bi).enabled = false;
@@ -5646,7 +6142,7 @@ $.global.CSVTableVisualizer = (function () {
         }
 
         if (prevVis.hasDot || (!anyModeExisted && params.mode === "dot")) {
-          buildDotChartMulti(comp, seriesList, durAnim, bounds, effectiveMaxX);
+          buildDotChartMulti(comp, seriesList, durAnim, bounds, effectiveMaxX, tChartStart);
           if (prevVis.hasDot && !prevVis.dotVisible) {
             for (var di = 1; di <= comp.numLayers; di++) {
               var dn = comp.layer(di).name;
@@ -5663,7 +6159,7 @@ $.global.CSVTableVisualizer = (function () {
           if (isNaN(useDec)) useDec = meta.indDecimals !== undefined ? meta.indDecimals : 2;
           useDec = Math.max(0, Math.min(4, useDec));
 
-          buildValueIndikatorMulti(comp, seriesList, durAnim, usePrefix, useSuffix, useDec, prevFonts.value);
+          buildValueIndikatorMulti(comp, seriesList, durAnim, usePrefix, useSuffix, useDec, prevFonts.value, tChartStart);
           if (prevIndPos && layerExists(comp, "Value_Indikator")) {
             try {
               comp.layer("Value_Indikator").property("Transform").property("Position").setValue(prevIndPos);
@@ -5750,13 +6246,15 @@ $.global.CSVTableVisualizer = (function () {
         meta.seriesNames = seriesNamesUpd;
         meta.maxRows = effectiveMaxRows !== undefined ? effectiveMaxRows : 0;
         meta.maxXLabels = effectiveMaxX;
+        meta.gridIntroAnim = gridIntroOnUpd;
+        meta.chartStart = tChartStart;
         meta.durAnim = durAnim;
         meta.boundsMin = bounds.min;
         meta.boundsMax = bounds.max;
         meta.boundsRange = bounds.range;
         writeBuildMeta(ctrlLayer, meta);
 
-        refreshExistingCallouts(comp, data, bounds, durAnim, meta);
+        refreshExistingCallouts(comp, data, bounds, tChartEnd, meta);
 
         ensureTextColorLinked(comp);
         addBackground(comp);
@@ -5937,13 +6435,13 @@ $.global.CSVTableVisualizer = (function () {
         }
 
         var calloutText = formatCalloutDiffText(diff, pct, format, pref, suff, dec);
-        var durAnim = getChartAnimDuration(comp, meta);
+        var tChartEnd = getChartEndTime(comp, meta);
 
         app.beginUndoGroup("CSVTableVisualizer: Buat Callout Selisih");
         undoStarted = true;
 
         ensureCalloutEffects(ctrl);
-        var built = buildCalloutLayers(comp, data, bounds, idxA, idxB, calloutText, isPositive, durAnim, style, format);
+        var built = buildCalloutLayers(comp, data, bounds, idxA, idxB, calloutText, isPositive, tChartEnd, style, format);
         organizeLayers(comp);
 
         app.endUndoGroup();
@@ -6068,7 +6566,7 @@ $.global.CSVTableVisualizer = (function () {
 
         var tStart = typeof cm.durAnim === "number" && !isNaN(cm.durAnim)
           ? cm.durAnim
-          : getChartAnimDuration(comp, buildMeta);
+          : getChartEndTime(comp, buildMeta);
         var tLblStart = tStart + 0.25;
         var tLblEnd = tStart + 0.70;
         var refRatioStr = placement.refRatio.toFixed(6);

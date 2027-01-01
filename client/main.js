@@ -93,6 +93,8 @@
     durAnim: document.getElementById("durAnim"),
     durComp: document.getElementById("durComp"),
     fps: document.getElementById("fps"),
+    chkGridIntro: document.getElementById("chkGridIntro"),
+    chkLiveGridIntro: document.getElementById("chkLiveGridIntro"),
     compWidth: document.getElementById("compWidth"),
     compHeight: document.getElementById("compHeight"),
     btnLockRatio: document.getElementById("btnLockRatio"),
@@ -664,13 +666,18 @@
     });
   }
 
+  var CHART_INTRO_DUR = 0.8;
+
   function updateTimingSummary() {
     var a = evaluateMathExpr(els.durAnim.value);
     if (isNaN(a) || a <= 0) a = 4;
+    var introOn = !els.chkGridIntro || !!els.chkGridIntro.checked;
+    var introDur = introOn ? CHART_INTRO_DUR : 0;
+    var minCompDur = Number((a + introDur).toFixed(2));
     var c = evaluateMathExpr(els.durComp.value);
     if (isNaN(c) || c <= 0) c = 6;
-    if (c < a) {
-      c = a;
+    if (c < minCompDur) {
+      c = minCompDur;
       els.durComp.value = String(c);
       els.durComp.dataset.lastValid = String(c);
     }
@@ -678,7 +685,8 @@
     if (isNaN(f) || f <= 0) f = 24;
     var w = Math.round(evaluateMathExpr(els.compWidth.value) || 1920);
     var h = Math.round(evaluateMathExpr(els.compHeight.value) || 1080);
-    els.timingSummary.textContent = a + "s · " + c + "s · " + f + "fps · " + w + "×" + h;
+    var animText = introOn ? (CHART_INTRO_DUR + "s+" + a + "s") : (a + "s");
+    els.timingSummary.textContent = animText + " · " + c + "s · " + f + "fps · " + w + "×" + h;
     syncAspectPresetButtons();
   }
 
@@ -836,6 +844,16 @@
 
     // Sync Fill Gradasi Line card
     updateLineFillUI(controls);
+
+    // Sync Grid & Label Intro animation toggle (Live Control + Generator)
+    var introActive = controls.gridIntroAnim !== undefined ? !!controls.gridIntroAnim : true;
+    if (els.chkLiveGridIntro) {
+      els.chkLiveGridIntro.checked = introActive;
+    }
+    if (els.chkGridIntro) {
+      els.chkGridIntro.checked = introActive;
+      updateTimingSummary();
+    }
 
     // Sync dynamic Multi-Series Colors card
     var sCount = Math.max(1, parseInt(controls.seriesCount, 10) || 1);
@@ -2158,6 +2176,7 @@
       maxY: els.maxY.value.trim(),
       durAnim: els.durAnim.value,
       durComp: els.durComp.value,
+      gridIntroAnim: els.chkGridIntro ? !!els.chkGridIntro.checked : true,
       fps: els.fps.value,
       width: els.compWidth.value,
       height: els.compHeight.value,
@@ -2228,6 +2247,7 @@
       maxY: els.maxY.value.trim(),
       durAnim: els.durAnim.value,
       durComp: els.durComp.value,
+      gridIntroAnim: els.chkGridIntro ? !!els.chkGridIntro.checked : true,
       fps: els.fps.value,
       width: els.compWidth.value,
       height: els.compHeight.value,
@@ -2715,6 +2735,26 @@
       });
     }
 
+    // Live Grid & Label X/Y Intro animation toggle
+    if (els.chkLiveGridIntro) {
+      els.chkLiveGridIntro.addEventListener("change", function () {
+        if (!state.isPluginComp) return;
+        var enabled = !!els.chkLiveGridIntro.checked;
+        callHost("setGridIntroAnim", { enabled: enabled }).then(function (res) {
+          if (!res.ok) {
+            els.chkLiveGridIntro.checked = !enabled;
+            setStatus(res.message || "Gagal mengubah Animasi Intro Grid & Label.", "error");
+            return;
+          }
+          if (els.chkGridIntro) els.chkGridIntro.checked = enabled;
+          if (res.durComp && els.durComp) els.durComp.value = String(res.durComp);
+          updateTimingSummary();
+          applyAppStateSnapshot(res);
+          setStatus(res.message, "success");
+        });
+      });
+    }
+
     // Fill Gradasi Line visibility toggle
     if (els.chkLineFill) {
       els.chkLineFill.addEventListener("change", function () {
@@ -2843,6 +2883,12 @@
         }
       });
     });
+
+    if (els.chkGridIntro) {
+      els.chkGridIntro.addEventListener("change", function () {
+        updateTimingSummary();
+      });
+    }
 
     // Dropzone click & keyboard
     els.csvDropzone.addEventListener("click", browseCSV);

@@ -221,7 +221,7 @@
           <button type="button" class="collapse-trigger" data-target="secTiming" aria-expanded="false">
             <span class="section-label">Timing &amp; Canvas</span>
             <span class="collapse-right">
-              <span class="summary-pill" id="timingSummary">4s · 6s · 24fps · 1920×1080</span>
+              <span class="summary-pill" id="timingSummary">0.8s+4s · 6s · 24fps · 1920×1080</span>
               <svg class="chevron" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <polyline points="6 9 12 15 18 9" />
               </svg>
@@ -250,6 +250,17 @@
                   <input type="text" id="fps" value="24" data-math="true" data-min="1" data-max="120" inputmode="decimal" autocomplete="off" />
                   <span class="unit-suffix">fps</span>
                 </div>
+              </label>
+            </div>
+
+            <div class="switch-row compact-switch mt-8">
+              <div class="switch-copy">
+                <span class="switch-title">Animasi Intro Grid &amp; Label X/Y</span>
+                <span class="switch-sub">Animasi in 0.8s sebelum build grafik</span>
+              </div>
+              <label class="switch" aria-label="Toggle Animasi Intro Grid dan Label X/Y">
+                <input type="checkbox" id="chkGridIntro" checked />
+                <span class="switch-track"></span>
               </label>
             </div>
 
@@ -736,6 +747,17 @@
                   </div>
                 </div>
                 <input type="range" class="slider-range" id="rngGridOpacity" min="0" max="100" step="1" value="20" />
+              </div>
+
+              <div class="switch-row compact-switch">
+                <div class="switch-copy">
+                  <span class="switch-title">Animasi Intro Grid &amp; Label X/Y</span>
+                  <span class="switch-sub">Intro 0.8s &amp; geser build grafik</span>
+                </div>
+                <label class="switch" aria-label="Toggle Live Animasi Intro Grid dan Label X/Y">
+                  <input type="checkbox" id="chkLiveGridIntro" checked />
+                  <span class="switch-track"></span>
+                </label>
               </div>
             </div>
           </section>
