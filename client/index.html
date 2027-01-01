@@ -847,6 +847,30 @@
                   <input type="range" class="slider-range" id="rngIndOpacity" min="0" max="100" step="1" value="90" disabled />
                 </div>
               </div>
+
+              <div class="switch-row compact-switch mt-8">
+                <div class="switch-copy">
+                  <span class="switch-title">Ikut Line Chart</span>
+                  <span class="switch-sub">Ikuti ujung line/dot (auto kiri → tengah → kanan)</span>
+                </div>
+                <label class="switch" aria-label="Toggle Value Indikator Ikut Line Chart">
+                  <input type="checkbox" id="chkIndFollowLine" disabled />
+                  <span class="switch-track"></span>
+                </label>
+              </div>
+
+              <div class="hline-style-box is-disabled mt-8" id="indFollowPadBox">
+                <div class="slider-row" data-effect="Indicator Follow Padding">
+                  <div class="slider-top">
+                    <span class="slider-label">Padding Atas Line</span>
+                    <div class="slider-val-box">
+                      <input type="text" class="slider-num" id="numIndFollowPad" data-math="true" data-min="-500" data-max="1000" data-int="true" inputmode="decimal" autocomplete="off" value="200" disabled />
+                      <span class="slider-unit">px</span>
+                    </div>
+                  </div>
+                  <input type="range" class="slider-range" id="rngIndFollowPad" min="0" max="600" step="2" value="200" disabled />
+                </div>
+              </div>
             </div>
 
             <p class="ind-empty-hint" id="indEmptyHint">

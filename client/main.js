@@ -162,6 +162,8 @@
     indEmptyHint: document.getElementById("indEmptyHint"),
     indAlignButtons: document.querySelectorAll("#indAlignGroup .seg-btn"),
     chkIndFixedBg: document.getElementById("chkIndFixedBg"),
+    chkIndFollowLine: document.getElementById("chkIndFollowLine"),
+    indFollowPadBox: document.getElementById("indFollowPadBox"),
 
     fontDetectBadge: document.getElementById("fontDetectBadge"),
     fontPreviewBox: document.getElementById("fontPreviewBox"),
@@ -227,7 +229,8 @@
     { key: "gridOpacity", effect: "Grid Opacity", rng: "rngGridOpacity", num: "numGridOpacity", defaultVal: 20 },
     { key: "indicatorSize", effect: "Indicator Size", rng: "rngIndSize", num: "numIndSize", defaultVal: 112 },
     { key: "indicatorRadius", effect: "Indicator Radius", rng: "rngIndRadius", num: "numIndRadius", defaultVal: 8 },
-    { key: "indicatorBgOpacity", effect: "Indicator BG Opacity", rng: "rngIndOpacity", num: "numIndOpacity", defaultVal: 90 }
+    { key: "indicatorBgOpacity", effect: "Indicator BG Opacity", rng: "rngIndOpacity", num: "numIndOpacity", defaultVal: 90 },
+    { key: "indicatorFollowPadding", effect: "Indicator Follow Padding", rng: "rngIndFollowPad", num: "numIndFollowPad", defaultVal: 200 }
   ];
 
   function getSliderDefaultValue(item) {
@@ -940,6 +943,19 @@
       els.chkIndFixedBg.checked = controls ? controls.indicatorFixedBG !== false : true;
       lastCommittedValues["Indicator Fixed BG"] = els.chkIndFixedBg.checked;
     }
+
+    var followOn = hasInd && !!(controls && controls.indicatorFollowLine);
+    if (els.chkIndFollowLine) {
+      els.chkIndFollowLine.disabled = !hasInd;
+      els.chkIndFollowLine.checked = followOn;
+    }
+    if (els.indFollowPadBox) {
+      els.indFollowPadBox.classList.toggle("is-disabled", !followOn);
+    }
+    ["numIndFollowPad", "rngIndFollowPad"].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.disabled = !followOn;
+    });
 
     ["ctrlIndTextColor", "ctrlIndBgColor", "numIndSize", "rngIndSize", "numIndRadius", "rngIndRadius", "numIndOpacity", "rngIndOpacity"].forEach(function (id) {
       var el = document.getElementById(id);
@@ -2732,6 +2748,22 @@
       els.chkIndFixedBg.addEventListener("change", function () {
         if (!state.isPluginComp) return;
         commitControlValue("Indicator Fixed BG", "checkbox", !!els.chkIndFixedBg.checked);
+      });
+    }
+
+    if (els.chkIndFollowLine) {
+      els.chkIndFollowLine.addEventListener("change", function () {
+        if (!state.isPluginComp) return;
+        var enabled = !!els.chkIndFollowLine.checked;
+        callHost("setIndicatorFollowLine", { enabled: enabled }).then(function (res) {
+          if (!res.ok) {
+            els.chkIndFollowLine.checked = !enabled;
+            setStatus(res.message || "Gagal mengubah mode Ikut Line Chart.", "error");
+            return;
+          }
+          applyAppStateSnapshot(res);
+          setStatus(res.message, "success");
+        });
       });
     }
 

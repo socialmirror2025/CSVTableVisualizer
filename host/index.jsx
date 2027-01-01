@@ -1768,6 +1768,51 @@ $.global.CSVTableVisualizer = (function () {
     }
   }
 
+  function shouldLayerBeShy(name) {
+    if (!name) return false;
+    if (
+      name === "Grid_Lines" ||
+      name === "Baseline" ||
+      name === "High_Line" ||
+      name === "Low_Line" ||
+      name === "High_Label" ||
+      name === "Low_Label" ||
+      name === "Tracking_HLine" ||
+      name === "Background" ||
+      name === "XLabel_Group_Marker"
+    ) {
+      return true;
+    }
+    if (
+      name.indexOf("Grid_Line_") === 0 ||
+      name.indexOf("Grid_VLine_") === 0 ||
+      name.indexOf("YLabel_") === 0 ||
+      name.indexOf("XLabel_") === 0 ||
+      name.indexOf("Line_Fill") === 0
+    ) {
+      return true;
+    }
+    return false;
+  }
+
+  function applyDefaultShyLayers(comp) {
+    if (!comp) return;
+    for (var i = 1; i <= comp.numLayers; i++) {
+      var lyr = comp.layer(i);
+      if (!lyr || !shouldLayerBeShy(lyr.name)) continue;
+      var wasLocked = false;
+      try {
+        wasLocked = !!lyr.locked;
+        if (wasLocked) lyr.locked = false;
+      } catch (eU) {}
+      try { lyr.shy = true; } catch (eShy) {}
+      if (wasLocked) {
+        try { lyr.locked = true; } catch (eR) {}
+      }
+    }
+    try { comp.hideShyLayers = true; } catch (eHide) {}
+  }
+
   // True rounding + negative number support + Indonesian thousand/decimal separators
   function formatCurrency(num, numDecimals) {
     var d = Math.max(0, Math.min(4, parseInt(numDecimals, 10) || 0));
@@ -2201,7 +2246,8 @@ $.global.CSVTableVisualizer = (function () {
       { name: "Indicator Size", val: 112 },
       { name: "Indicator Radius", val: 8 },
       { name: "Indicator BG Opacity", val: 90 },
-      { name: "Indicator Align", val: 1 } // 0 = left, 1 = center, 2 = right
+      { name: "Indicator Align", val: 1 }, // 0 = left, 1 = center, 2 = right
+      { name: "Indicator Follow Padding", val: 200 }
     ];
     for (var i = 0; i < sliders.length; i++) {
       var sfx = getEffectSafe(ctrlLayer, sliders[i].name);
@@ -2217,6 +2263,13 @@ $.global.CSVTableVisualizer = (function () {
       cbFx = ctrlLayer.property("Effects").addProperty("ADBE Checkbox Control");
       cbFx.name = "Indicator Fixed BG";
       cbFx.property("Checkbox").setValue(1);
+    }
+
+    var cbFollow = getEffectSafe(ctrlLayer, "Indicator Follow Line");
+    if (!cbFollow) {
+      cbFollow = ctrlLayer.property("Effects").addProperty("ADBE Checkbox Control");
+      cbFollow.name = "Indicator Follow Line";
+      cbFollow.property("Checkbox").setValue(0);
     }
 
     var txtCol = getEffectSafe(ctrlLayer, "Indicator Text Color");
@@ -2344,6 +2397,8 @@ $.global.CSVTableVisualizer = (function () {
       indicatorVisible: layerExists(comp, "Value_Indikator") ? !!comp.layer("Value_Indikator").enabled : false,
       indicatorAlign: Math.round(readSlider("Indicator Align", 1)),
       indicatorFixedBG: readCheckbox("Indicator Fixed BG", true),
+      indicatorFollowLine: readCheckbox("Indicator Follow Line", false),
+      indicatorFollowPadding: readSlider("Indicator Follow Padding", 200),
       indicatorSize: readSlider("Indicator Size", 112),
       indicatorRadius: readSlider("Indicator Radius", 8),
       indicatorBgOpacity: readSlider("Indicator BG Opacity", 90),
@@ -2846,6 +2901,7 @@ $.global.CSVTableVisualizer = (function () {
       try { hLayer.selected = false; } catch (selErr) {}
     }
 
+    try { hLayer.shy = true; } catch (shyErr) {}
     return hLayer;
   }
 
@@ -3918,27 +3974,131 @@ $.global.CSVTableVisualizer = (function () {
   }
 
   // Value_Indikator intro (only when Grid Intro Anim is ON, i.e. chart start > 0):
-  // Swipe Up (slide +28px -> 0) + Fade In Opacity, layered on top of the user's static Position via 'value'.
+  // Swipe Up (slide +28px -> 0) + Fade In Opacity, layered on top of the user's static Position via 'value',
+  // OR combined with Follow Line Chart mode (auto left-flush -> center -> right-flush + Y above line by Padding).
   var INDICATOR_INTRO_DUR = 0.5;
   var INDICATOR_INTRO_SLIDE = 28;
 
-  function applyIndicatorIntroAnim(tagLayer, tStart) {
+  function readIndicatorFollowState(comp) {
+    if (!comp || !layerExists(comp, "Control")) return false;
+    try {
+      var fx = getEffectSafe(comp.layer("Control"), "Indicator Follow Line");
+      return !!(fx && fx.property("Checkbox").value == 1);
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function buildIndicatorFollowPositionExpr(tStart) {
+    var hasIntro = typeof tStart === "number" && !isNaN(tStart) && tStart > 0;
+    var introSlideLine = hasIntro
+      ? "var _sy = easeOut(time, " + tStart.toFixed(3) + ", " + (tStart + INDICATOR_INTRO_DUR).toFixed(3) + ", " + INDICATOR_INTRO_SLIDE + ", 0);\n"
+      : "var _sy = 0;\n";
+
+    return (
+      "try {\n" +
+      MARGIN_EXPR_HEADER +
+      introSlideLine +
+      "var _follow = 0;\n" +
+      "try { _follow = (_ctrl.effect('Indicator Follow Line')('Checkbox') == 1) ? 1 : 0; } catch(eFl) {}\n" +
+      "if (!_follow) {\n" +
+      "    value + [0, _sy];\n" +
+      "} else {\n" +
+      "    var _tip = null;\n" +
+      "    var _hasLine = false;\n" +
+      "    try {\n" +
+      "        var _line = thisComp.layer('Line_Chart');\n" +
+      "        var _te = _line.content('Line').content('Trim Paths 1').end;\n" +
+      "        var _pp = _line.content('Line').content('Path 1').path;\n" +
+      "        _tip = _line.toComp(_pp.pointOnPath(_te / 100));\n" +
+      "        _hasLine = true;\n" +
+      "    } catch(eLn) {\n" +
+      "        try {\n" +
+      "            _tip = thisComp.layer('Dot_Cursor').toComp([0, 0]);\n" +
+      "        } catch(eDot) {}\n" +
+      "    }\n" +
+      "    if (!_tip) {\n" +
+      "        value + [0, _sy];\n" +
+      "    } else {\n" +
+      "        var _sc = 1;\n" +
+      "        try { _sc = Math.max(0.1, _ctrl.effect('Indicator Size')('Slider') / 100); } catch(eSc) {}\n" +
+      "        var _padY = 200;\n" +
+      "        try { _padY = _ctrl.effect('Indicator Follow Padding')('Slider'); } catch(ePad) {}\n" +
+      "        var _bgW = 140; var _bgH = 44; var _bgPosX = 0; var _bgPosY = -10;\n" +
+      "        try {\n" +
+      "            var _bgRect = thisComp.layer('Value_Indikator_BG').content('Background_Box').content('Rectangle Path 1');\n" +
+      "            var _sz = _bgRect.size;\n" +
+      "            var _rp = _bgRect.position;\n" +
+      "            _bgW = _sz[0]; _bgH = _sz[1]; _bgPosX = _rp[0]; _bgPosY = _rp[1];\n" +
+      "        } catch(eBg) {\n" +
+      "            var _sr = sourceRectAtTime(time, false);\n" +
+      "            _bgW = _sr.width + 32; _bgH = _sr.height + 18;\n" +
+      "            _bgPosX = _sr.left + _sr.width / 2; _bgPosY = _sr.top + _sr.height / 2;\n" +
+      "        }\n" +
+      "        var _boxW = Math.max(10, _bgW * _sc);\n" +
+      "        var _halfW = _boxW / 2;\n" +
+      "        var _dx = 0;\n" +
+      "        if (_hasLine) {\n" +
+      "            try { _dx = thisComp.layer('Chart_Mover').transform.position[0]; } catch(eCm) {}\n" +
+      "        }\n" +
+      "        var _xStart = _cStart + _dx;\n" +
+      "        var _xEnd = _cEnd + _dx;\n" +
+      "        var _spanW = Math.max(1, _xEnd - _xStart);\n" +
+      "        var _dL = Math.max(0, _tip[0] - _xStart);\n" +
+      "        var _dR = Math.max(0, _xEnd - _tip[0]);\n" +
+      "        var _alignOff = 0;\n" +
+      "        if (_spanW <= _boxW * 2) {\n" +
+      "            var _pX = Math.min(1, Math.max(0, _dL / _spanW));\n" +
+      "            _alignOff = _halfW * (1 - 2 * _pX);\n" +
+      "        } else {\n" +
+      "            var _uL = Math.min(1, Math.max(0, _dL / _boxW));\n" +
+      "            var _uR = Math.min(1, Math.max(0, _dR / _boxW));\n" +
+      "            var _fL = 1 - (_uL * _uL * (3 - 2 * _uL));\n" +
+      "            var _fR = 1 - (_uR * _uR * (3 - 2 * _uR));\n" +
+      "            _alignOff = _halfW * (_fL - _fR);\n" +
+      "        }\n" +
+      "        var _centerX = _tip[0] + _alignOff;\n" +
+      "        var _layerX = _centerX - _bgPosX * _sc;\n" +
+      "        var _targetBottomY = _tip[1] - _padY;\n" +
+      "        if (_targetBottomY - _bgH * _sc < 16) {\n" +
+      "            _targetBottomY = 16 + _bgH * _sc;\n" +
+      "        }\n" +
+      "        var _layerY = _targetBottomY - (_bgPosY + _bgH / 2) * _sc;\n" +
+      "        [_layerX, _layerY + _sy];\n" +
+      "    }\n" +
+      "}\n" +
+      "} catch(e) { value; }"
+    );
+  }
+
+  function applyIndicatorIntroAnim(tagLayer, tStart, followOn) {
     if (!tagLayer) return;
     var posProp = tagLayer.property("Transform").property("Position");
     var opProp = tagLayer.property("Transform").property("Opacity");
-    if (typeof tStart === "number" && !isNaN(tStart) && tStart > 0) {
-      var t0 = tStart.toFixed(3);
-      var t1 = (tStart + INDICATOR_INTRO_DUR).toFixed(3);
+    var hasIntro = typeof tStart === "number" && !isNaN(tStart) && tStart > 0;
+    var isFollow = !!followOn;
+
+    if (isFollow) {
+      try { posProp.expression = buildIndicatorFollowPositionExpr(tStart); } catch (ePF) {}
+    } else if (hasIntro) {
+      var t0p = tStart.toFixed(3);
+      var t1p = (tStart + INDICATOR_INTRO_DUR).toFixed(3);
       try {
         posProp.expression =
-          "var _sy = easeOut(time, " + t0 + ", " + t1 + ", " + INDICATOR_INTRO_SLIDE + ", 0);\n" +
+          "var _sy = easeOut(time, " + t0p + ", " + t1p + ", " + INDICATOR_INTRO_SLIDE + ", 0);\n" +
           "value + [0, _sy];";
       } catch (eP) {}
+    } else {
+      try { posProp.expression = ""; } catch (eP2) {}
+    }
+
+    if (hasIntro) {
+      var t0 = tStart.toFixed(3);
+      var t1 = (tStart + INDICATOR_INTRO_DUR).toFixed(3);
       try {
         opProp.expression = "easeOut(time, " + t0 + ", " + t1 + ", 0, 100);";
       } catch (eO) {}
     } else {
-      try { posProp.expression = ""; } catch (eP2) {}
       try {
         opProp.expression = "";
         opProp.setValue(100);
@@ -4065,7 +4225,7 @@ $.global.CSVTableVisualizer = (function () {
     }
     tagLayer.property("Transform").property("Scale").expression =
       "try { var s = thisComp.layer('Control').effect('Indicator Size')('Slider'); [s, s]; } catch(e) { value; }";
-    applyIndicatorIntroAnim(tagLayer, tStart);
+    applyIndicatorIntroAnim(tagLayer, tStart, readIndicatorFollowState(comp));
 
     // Real ShapeLayer background box parented to Value_Indikator
     // Explicitly reset Scale to [100, 100] AFTER parenting so AE doesn't counter-scale when Indicator Size != 100%
@@ -4226,7 +4386,7 @@ $.global.CSVTableVisualizer = (function () {
     }
     tagLayer.property("Transform").property("Scale").expression =
       "try { var s = thisComp.layer('Control').effect('Indicator Size')('Slider'); [s, s]; } catch(e) { value; }";
-    applyIndicatorIntroAnim(tagLayer, tStart);
+    applyIndicatorIntroAnim(tagLayer, tStart, readIndicatorFollowState(comp));
 
     var bgLayer = comp.layers.addShape();
     bgLayer.name = "Value_Indikator_BG";
@@ -4575,7 +4735,7 @@ $.global.CSVTableVisualizer = (function () {
               .replace(/var tStart = [-0-9.]+;/g, "var tStart = " + newStart.toFixed(3) + ";")
               .replace(/var _ts = [-0-9.]+;/g, "var _ts = " + newStart.toFixed(3) + ";");
           }
-          applyIndicatorIntroAnim(lyr, newStart);
+          applyIndicatorIntroAnim(lyr, newStart, readIndicatorFollowState(comp));
         } catch (eV) {}
       }
 
@@ -4983,6 +5143,8 @@ $.global.CSVTableVisualizer = (function () {
             effectName === "Indicator BG Opacity" ||
             effectName === "Indicator Align" ||
             effectName === "Indicator Fixed BG" ||
+            effectName === "Indicator Follow Line" ||
+            effectName === "Indicator Follow Padding" ||
             effectName === "Indicator Text Color" ||
             effectName === "Indicator BG Color")
         ) {
@@ -5158,6 +5320,65 @@ $.global.CSVTableVisualizer = (function () {
           try { app.endUndoGroup(); } catch (err2) {}
         }
         return stringifyJSON({ ok: false, message: "Gagal mengubah control: " + e.message });
+      }
+    },
+
+    setIndicatorFollowLine: function (encodedPayload) {
+      var undoStarted = false;
+      try {
+        var params = decodePayload(encodedPayload);
+        var target = resolveTargetComp();
+        var comp = target.comp;
+        if (!comp || !layerExists(comp, "Value_Indikator")) {
+          return stringifyJSON({ ok: false, message: "Layer Value_Indikator tidak ditemukan." });
+        }
+
+        var enabled = !!params.enabled;
+        if (enabled && !layerExists(comp, "Line_Chart") && !layerExists(comp, "Dot_Cursor")) {
+          return stringifyJSON({
+            ok: false,
+            message: "Mode Ikut Line Chart memerlukan layer Line_Chart atau Dot_Cursor."
+          });
+        }
+
+        app.beginUndoGroup("CSVTableVisualizer: Toggle Value Indikator Ikut Line Chart");
+        undoStarted = true;
+
+        var ctrl = comp.layer("Control");
+        ensureIndicatorEffects(ctrl);
+        getEffectSafe(ctrl, "Indicator Follow Line").property("Checkbox").setValue(enabled ? 1 : 0);
+
+        var meta = readBuildMeta(ctrl);
+        var tChartStart = getChartStartTime(comp, meta);
+        var tagLayer = comp.layer("Value_Indikator");
+
+        if (!enabled) {
+          var m = getLayoutMetrics(comp);
+          var defaultPos = layerExists(comp, "Chart_Mover")
+            ? [TRACKING_VERTICAL_IND_POS[0], TRACKING_VERTICAL_IND_POS[1]]
+            : [m.w / 2, (m.h / 2) - 150];
+          try {
+            tagLayer.property("Transform").property("Position").setValue(defaultPos);
+          } catch (eReset) {}
+        }
+
+        applyIndicatorIntroAnim(tagLayer, tChartStart, enabled);
+
+        app.endUndoGroup();
+        undoStarted = false;
+
+        return stringifyJSON(
+          buildStateSnapshot({
+            message: enabled
+              ? "Value Indikator aktif mengikuti animasi Line Chart / Dot."
+              : "Ikut Line Chart dimatikan. Posisi Value Indikator dikembalikan ke default."
+          })
+        );
+      } catch (e) {
+        if (undoStarted) {
+          try { app.endUndoGroup(); } catch (err2) {}
+        }
+        return stringifyJSON({ ok: false, message: "Gagal mengubah Ikut Line Chart: " + e.message });
       }
     },
 
@@ -5905,6 +6126,7 @@ $.global.CSVTableVisualizer = (function () {
         if (wasTracking) {
           enableTracking(comp, true);
         }
+        applyDefaultShyLayers(comp);
 
         app.endUndoGroup();
         undoStarted = false;
@@ -6411,6 +6633,7 @@ $.global.CSVTableVisualizer = (function () {
         if (wasTracking) {
           enableTracking(comp, true);
         }
+        applyDefaultShyLayers(comp);
 
         app.endUndoGroup();
         undoStarted = false;
