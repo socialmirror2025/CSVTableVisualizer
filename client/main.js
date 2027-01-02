@@ -1538,6 +1538,7 @@
         btnCancel.textContent = "Batal";
         btnCancel.addEventListener("click", function (e) {
           e.stopPropagation();
+          cancelPendingFocusSync();
           state.pendingDeleteComp = "";
           renderCompsList();
         });
@@ -1548,6 +1549,7 @@
         btnYes.textContent = "Hapus";
         btnYes.addEventListener("click", function (e) {
           e.stopPropagation();
+          cancelPendingFocusSync();
           handleConfirmDelete(name);
         });
 
@@ -1569,12 +1571,14 @@
           "</svg>";
         btnDel.addEventListener("click", function (e) {
           e.stopPropagation();
+          cancelPendingFocusSync();
           state.pendingDeleteComp = name;
           renderCompsList();
         });
         row.appendChild(btnDel);
 
         row.addEventListener("click", function () {
+          cancelPendingFocusSync();
           handleOpenComp(name);
         });
       }
@@ -2021,9 +2025,26 @@
 
   var syncInFlight = false;
   var focusSyncTimer = null;
+  var pointerActive = false;
+
+  function cancelPendingFocusSync() {
+    if (focusSyncTimer) {
+      clearTimeout(focusSyncTimer);
+      focusSyncTimer = null;
+    }
+  }
 
   async function syncOnPanelFocus() {
-    if (state.busy || state.isAdjustingControl || (cpState && cpState.sampling) || syncInFlight) return;
+    if (
+      state.busy ||
+      state.isAdjustingControl ||
+      state.pendingDeleteComp ||
+      pointerActive ||
+      (cpState && cpState.sampling) ||
+      syncInFlight
+    ) {
+      return;
+    }
     var now = Date.now();
     if (now - state.lastSyncTs < 350) return;
     state.lastSyncTs = now;
@@ -2039,9 +2060,10 @@
   }
 
   function scheduleFocusSync(delayMs) {
-    if (focusSyncTimer) clearTimeout(focusSyncTimer);
+    cancelPendingFocusSync();
     focusSyncTimer = setTimeout(function () {
       focusSyncTimer = null;
+      if (pointerActive || state.pendingDeleteComp) return;
       if (typeof document.hasFocus === "function" && !document.hasFocus()) return;
       syncOnPanelFocus();
     }, delayMs || 100);
@@ -2421,14 +2443,28 @@
   }
 
   async function handleConfirmDelete(target) {
-    if (!target) return;
+    if (!target || state.busy) return;
+    cancelPendingFocusSync();
     state.pendingDeleteComp = "";
+    state.lastSyncTs = Date.now();
+
+    // Optimistic UI update so clicking Hapus responds instantly (0ms)
+    var prevComps = state.comps.slice();
+    var optimisticComps = prevComps.filter(function (c) { return c !== target; });
+    renderCompsList(optimisticComps);
     setStatus("Menghapus komposisi '" + target + "'...", "working");
 
-    var res = await callHost("deleteComp", { compName: target });
-    if (!res.ok) {
-      if (res.comps) renderCompsList(res.comps);
-      setStatus(res.message || "Gagal menghapus komposisi.", "error");
+    state.busy = true;
+    var res;
+    try {
+      res = await callHost("deleteComp", { compName: target });
+    } finally {
+      state.busy = false;
+    }
+
+    if (!res || !res.ok) {
+      renderCompsList((res && res.comps) ? res.comps : prevComps);
+      setStatus((res && res.message) || "Gagal menghapus komposisi.", "error");
       return;
     }
     applyAppStateSnapshot(res);
@@ -3165,14 +3201,26 @@
     // Theme changes from After Effects
     csInterface.addEventListener(CSInterface.THEME_COLOR_CHANGED_EVENT, syncHostTheme);
 
-    // Active Comp detection ONLY when panel actually receives OS focus or click
-    // (never fires while an AE modal dialog like Home Screen / Comp Settings / File Open is waiting!)
+    // Active Comp detection ONLY when panel actually receives OS focus or click on non-interactive surface
+    // (never fires while an AE modal dialog is waiting, and never wipes buttons mid-click!)
     window.addEventListener("focus", function () {
-      scheduleFocusSync(120);
+      scheduleFocusSync(160);
     });
-    document.addEventListener("pointerdown", function () {
-      scheduleFocusSync(40);
+    document.addEventListener("pointerdown", function (e) {
+      pointerActive = true;
+      var targetEl = e.target;
+      var isInteractive =
+        targetEl &&
+        typeof targetEl.closest === "function" &&
+        !!targetEl.closest("button, input, select, textarea, label, a, .comp-item, .callout-item");
+      if (isInteractive) {
+        cancelPendingFocusSync();
+      } else {
+        scheduleFocusSync(80);
+      }
     }, true);
+    window.addEventListener("pointerup", function () { pointerActive = false; }, true);
+    window.addEventListener("pointercancel", function () { pointerActive = false; }, true);
   }
 
   // ── Vertical Resizer for Docked Daftar Komposisi Panel ──

@@ -1067,6 +1067,35 @@ $.global.CSVTableVisualizer = (function () {
       return { ready: false, count: 0, calloutCount: calloutCount, items: items, viaLayer: true };
     }
 
+    // Fast path: inspect selected layers FIRST so we never touch disk CSV unless 2 dots are selected
+    var rawSel = [];
+    var hasCursorSel = false;
+    try {
+      var sel = comp.selectedLayers;
+      if (sel && sel.length > 0) {
+        for (var i = 0; i < sel.length; i++) {
+          var lyr = sel[i];
+          var m = /^Trail_(\d+)$/.exec(lyr.name);
+          if (m) {
+            rawSel.push({ idx: parseInt(m[1], 10), name: lyr.name, isCursor: false });
+          } else if (lyr.name === "Dot_Cursor") {
+            hasCursorSel = true;
+            rawSel.push({ idx: -1, name: "Dot_Cursor", isCursor: true });
+          }
+        }
+      }
+    } catch (e) {}
+
+    if (rawSel.length !== 2) {
+      return {
+        ready: false,
+        count: rawSel.length,
+        calloutCount: calloutCount,
+        items: items,
+        viaLayer: false
+      };
+    }
+
     var ctrl = layerExists(comp, "Control") ? comp.layer("Control") : null;
     var meta = readBuildMeta(ctrl);
     var csvData = null;
@@ -1080,26 +1109,19 @@ $.global.CSVTableVisualizer = (function () {
       }
     } catch (ePre) {}
 
-    var dataLen = inferCompDataLength(comp, csvData);
-
     var matched = [];
-    try {
-      var sel = comp.selectedLayers;
-      if (sel && sel.length > 0) {
-        for (var i = 0; i < sel.length; i++) {
-          var lyr = sel[i];
-          var m = /^Trail_(\d+)$/.exec(lyr.name);
-          if (m) {
-            matched.push({ idx: parseInt(m[1], 10), name: lyr.name, isCursor: false });
-          } else if (lyr.name === "Dot_Cursor") {
-            var cIdx = resolveDotCursorIndex(comp, dataLen, meta);
-            if (cIdx >= 0) {
-              matched.push({ idx: cIdx, name: "Dot_Cursor", isCursor: true });
-            }
-          }
+    var dataLen = hasCursorSel ? inferCompDataLength(comp, csvData) : 0;
+    for (var si = 0; si < rawSel.length; si++) {
+      var itemSel = rawSel[si];
+      if (itemSel.isCursor) {
+        var cIdx = resolveDotCursorIndex(comp, dataLen, meta);
+        if (cIdx >= 0) {
+          matched.push({ idx: cIdx, name: "Dot_Cursor", isCursor: true });
         }
+      } else {
+        matched.push(itemSel);
       }
-    } catch (e) {}
+    }
 
     if (matched.length !== 2) {
       return {
